@@ -64,6 +64,17 @@ loom {
     }
 }
 
+// 跨版本完全一致的语言文件与图标只存一份（resources-shared/）：各版本源码集把它当额外的
+// 资源根目录，打进 jar 的条目路径与之前完全相同（assets/carpet_neko_addition/...）。
+// 改文案 / 换图标现在只需要改一处，不会再出现「五个版本里改了一个」。
+sourceSets {
+    main {
+        resources {
+            srcDir rootProject.file('resources-shared')
+        }
+    }
+}
+
 java {
     withSourcesJar()
     sourceCompatibility = JavaVersion.VERSION_21

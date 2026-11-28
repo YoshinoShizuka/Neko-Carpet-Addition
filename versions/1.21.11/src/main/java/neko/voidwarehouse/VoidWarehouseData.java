@@ -407,98 +407,8 @@ public final class VoidWarehouseData extends SavedData {
     /** 数量降序视图的缓存（视图下标 → 展示序号）；任何改动都会把它置空 */
     private int[] amountOrder;
 
-    /**
-     * 「可兑」条目缓存（{@link #exchangeOffers()}）。
-     *
-     * <p>算一次要跑 53 次规划，而规划本身是几十次递归 —— 放在渲染路径上每次重算虽然也就毫秒级，
-     * 但界面一帧要问 45 次「这一格是谁」，累起来就不划算了。所以缓存，由
-     * {@link #markChanged()} 在库存有任何改动时整体作废。</p>
-     */
-/** 兑换 / 配方扣料的规划器（纯算账，不动库存）。见 {@link ExchangePlanner}。 */
+    /** 兑换规划器 + 可兑表缓存（见 {@link ExchangePlanner}）。 */
     private final ExchangePlanner planner = new ExchangePlanner(this);
-
-    private List<ExchangeOffer> offers;
-
-    /**
-     * 库存变过、{@link #offers} 可能已经不准了。
-     *
-     * <p>与「直接把 {@link #offers} 置空」的区别，就是本字段存在的唯一理由：
-     * 置空之后再读，<b>同一个 tick 内</b>就会被逼着重算一次；而一次重算约 1.6 ms
-     * （40 条可兑时要跑 40 次规划）。20 名玩家在同一个 tick 里各入库一次、各刷新一次界面，
-     * 就是 20 次重算 ≈ 30 ms ≈ 61% 的 tick 预算 —— 这是实测出来的峰值。
-     * 所以这里只标「脏」，真正的重算按 tick 合并（见 {@link #exchangeOffers()}）。</p>
-     */
-    private boolean offersStale;
-
-    /** {@link #offers} 是在哪个 tick 上算出来的（与 {@link #serverTick} 同口径） */
-    private long offersTick = Long.MIN_VALUE;
-
-    /**
-     * 库存变动过的物品，等下一次重算「可合成」条目时消费掉。
-     *
-     * <p><b>为什么要记「是谁变了」，而不是只标一个脏位</b>：{@link #markChanged()} 之后重算的是
-     * <b>整张</b>可兑表 —— 满本（1236 条配方、746 个产物）一次 22 ms。但玩家取走 1 个圆石，
-     * 真正会变的产物只有 13 个（实测：按物品统计的平均值，占 746 个产物的 1.7%），
-     * 其余 733 个的账一个字都不会变。记下变的是谁，就只需要重算那 13 个。</p>
-     *
-     * <p>往里记的只有三个原语：{@link #consume}（整个仓库唯一一处「减少数量」）、
-     * {@link #produce}、{@link #put}（增加端）。{@code entries} 的其它写入路径只有构造期的
-     * {@code absorb}，那时缓存还没建过，天然是整批重算。所以这个集合是<b>完备</b>的 ——
-     * 少记一处的后果是那件物品相关的产物一直显示旧数字，不会有别的表现。</p>
-     *
-     * <p>存 {@link Item} 而不是 id 字符串：这三个原语在取货路径上，一次兑换要改好几格，
-     * 而 {@code idOf} 每次都要 {@code Identifier.toString()} 分配一个字符串。
-     * 转成 id 只在重算时做一次。</p>
-     */
-    private final java.util.Set<Item> changedItems = new java.util.HashSet<>();
-
-    /**
-     * 每个产物当前的「可合成」条目（{@code itemId → 条目}）；{@code null} 值 = 此刻做不出来。
-     *
-     * <p>键集恒等于 {@link #recipesByOutput} 的键集：有配方就占一格，做不出来就是 {@code null}。
-     * <b>「仓库里有货」也必须占一格</b>，否则「数量从 0 变成 1」这个事件就无处标记 ——
-     * 而它正是产物从「可合成」消失的触发条件。</p>
-     *
-     * <p>用 {@link java.util.LinkedHashMap} 且只在整批重算时重新建表：增量更新走的 {@code put}
-     * 对已有键<b>不改顺序</b>，于是「同一份库存、同一份配方本」无论走过多少次增量，
-     * 遍历顺序都和整批重算一致 —— 展示序稳定靠的是这一条，不是靠排序兜底
-     * （{@link VoidWarehouseSort#rankOf} 对每件物品给出唯一秩，同秩时的先后由遍历序决定）。</p>
-     */
-    private Map<String, ExchangeOffer> craftOffers = new java.util.LinkedHashMap<>();
-
-    /**
-     * 产物 id → <b>影响它结果的那些物品 id</b>（依赖集）。只在配方本换版时重建。
-     *
-     * <p>= 产物自己 ＋ 它每条候选配方整条闭包的全部物品。产物自己必须在里面：
-     * 「仓库里有货就不出虚拟格」这条闸门看的是它自己的数量，而绝大多数配方并不把
-     * 自己的产物当原料（活塞用的是木板，不是活塞），它很可能不在自己的闭包里。</p>
-     *
-     * <p>反查方向（物品 → 产物）<b>故意不建索引</b>：一次改动只有一两个物品、产物有几百个，
-     * 直接拿脏物品去问每个产物的依赖集是 {@code 产物数 × 脏数} 次哈希查找
-     * （满本 746 × 2 ≈ 30 µs），比维护一张反查表省事得多，也不会出现「表没同步」这种事故。
-     * 脏物品超过 {@link #CRAFT_DIRTY_LIMIT} 时直接整批重算。</p>
-     */
-    private Map<String, java.util.Set<String>> craftDeps = new java.util.LinkedHashMap<>();
-
-    /** {@link #craftOffers} / {@link #craftDeps} 是按哪一版配方本算出来的（与 {@link #recipeGeneration} 对照） */
-    private int craftCacheGeneration = -1;
-
-    /**
-     * 下一次必须整批重算。
-     *
-     * <p>目前只有 {@link #clearContent()} 会置它：那一处把 {@code entries} 整体清空，
-     * 没有逐件记账的机会。置了它也不必重建依赖集（配方结构没变），只是把每个产物都算一遍。</p>
-     */
-    private boolean craftCacheBusted;
-
-    /**
-     * 脏物品多到这个数就放弃增量、整批重算。
-     *
-     * <p>增量判定的成本是 {@code 产物数 × 脏物品数}；脏物品多到这个量级时，
-     * 整批重算（每个产物跑一遍配方探针）反而更省。96 的依据：满本产物 746 个，
-     * 96 × 746 ≈ 7 万次哈希查找 ≈ 1 ms，已经接近整批重算的量级。</p>
-     */
-    private static final int CRAFT_DIRTY_LIMIT = 96;
 
     /**
      * 当前的服务端 tick，由 {@link VoidWarehouseExtension#onTick} 每 tick 写一次。
@@ -508,7 +418,7 @@ public final class VoidWarehouseData extends SavedData {
      * 二来存档数据实例被替换（重载世界）时，缓存和 tick 戳不会各说各话。</p>
      *
      * <p><b>用服务端自己的 tick，而不是自己加一</b>：万一哪天 onTick 不再被调用，
-     * 自己加一的计数器会停在原地 —— 那 {@link #offers} 就<b>永远</b>不再重算（比慢更糟）。
+     * 自己加一的计数器会停在原地 —— 那 {@code offers} 就<b>永远</b>不再重算（比慢更糟）。
      * 用真 tick 则最坏退化成「每 tick 重算一次」，行为仍然正确。</p>
      */
     private static long serverTick;
@@ -519,16 +429,6 @@ public final class VoidWarehouseData extends SavedData {
      * <p>编码：值 {@code >= 0} = {@link #entries} 下标；值 {@code < 0} = 可兑条目 {@code -(下标 + 1)}。</p>
      */
     private int[] unifiedOrder;
-
-    /**
-     * 上面这些缓存是在「哪些开关开着、配方本第几版」的哪种状态下算出来的。
-     *
-     * <p>规则开关是 Carpet 的 {@code /carpet} 命令改的，<b>不会经过 {@link #markChanged()}</b>，
-     * 配方本的变化也不经过它，所以缓存不能只认库存改动。做法是每次取缓存前对一下
-     * {@link #virtualEntrySignature()}：指纹一变就把几个缓存整体作废
-     * （见 {@link #revalidateExchangeCache()}）。</p>
-     */
-    private int exchangeCacheSignature;
 
     /**
      * 配方本：一条配方 = 一行文本（{@link VoidWarehouseRecipes#encode}）。
@@ -546,34 +446,22 @@ public final class VoidWarehouseData extends SavedData {
     private List<VoidWarehouseRecipes.Recipe> recipes = List.of();
 
     /** 产物 id → 该产物的所有已学配方（派生缓存，与 {@link #recipes} 同步重建） */
-    private Map<String, List<VoidWarehouseRecipes.Recipe>> recipesByOutput = Map.of();
+    Map<String, List<VoidWarehouseRecipes.Recipe>> recipesByOutput = Map.of();
 
     /**
-     * 预编译的配方树（与 {@link #recipesByOutput} 同步重建）。
-     *
-     * <p>树的<b>结构</b>只由配方本决定、与库存无关，所以它与分组表一起在配方本换版时
-     * 编译一次；之后每条「能做几个」都在树上灌数量（数组下标），不再做十万级的字符串哈希。
-     * 详见 {@link VoidWarehouseRecipes.Tree}。</p>
-     */
-    VoidWarehouseRecipes.Tree craftTree = VoidWarehouseRecipes.Tree.compile(Map.of());
-
-    /**
-     * 与 {@link #craftTree} 配套的模拟草稿纸（数组长度必须与树一致，配方本换版时一起重建）。
+     * 与 {@code craftTree} 配套的模拟草稿纸（数组长度必须与树一致，配方本换版时一起重建）。
      *
      * <p>它让 866 条候选配方的「能做几个」共用同一批数组，省掉每条六组「与树同长」的
      * 分配与清零 —— 实测占这条路总耗时的 11%。详见 {@link VoidWarehouseRecipes.Scratch}。</p>
      */
-    VoidWarehouseRecipes.Scratch craftScratch =
-            new VoidWarehouseRecipes.Scratch(this.craftTree);
-
     /**
-     * 配方本被改过几次。数字一变，{@link #offers} 与 {@link #unifiedOrder} 就整体作废。
+     * 配方本被改过几次。数字一变，{@code offers} 与 {@link #unifiedOrder} 就整体作废。
      *
      * <p>为什么不复用 {@link #markChanged()}：那条路会连带 {@code setDirty()} 与统计缓存，
      * 语义是「库存变了」；配方本变了但库存没变，用同一个开关会让「学一条配方」看起来
      * 像一次库存改动。分开记更省事，也更好解释。</p>
      */
-    private int recipeGeneration;
+    int recipeGeneration;
 
     /**
      * {@link #recipeOutputs()} 的缓存。
@@ -632,8 +520,7 @@ public final class VoidWarehouseData extends SavedData {
                 this.recipeTexts.add(recipe.recipeId());
             }
             this.recipesByOutput = VoidWarehouseRecipes.byOutput(this.recipes);
-            this.craftTree = VoidWarehouseRecipes.Tree.compile(this.recipesByOutput);
-            this.craftScratch = new VoidWarehouseRecipes.Scratch(this.craftTree);
+            this.planner.rebuildTree(this.recipesByOutput);
         }
         // 这里不排序：载入进来的顺序可能是旧文件的乱序，但第一次读之前
         // ensureSorted() 一定会把它整成创造栏顺序（见 sortedGeneration 的初值 -1）。
@@ -667,8 +554,7 @@ public final class VoidWarehouseData extends SavedData {
         this.recipes = List.copyOf(VoidWarehouseRecipes.decodeAll(this.recipeTexts));
         this.recipesByOutput = VoidWarehouseRecipes.byOutput(this.recipes);
         // 树跟着分组表一起重建：两者必须始终描述同一份配方本，分开重建迟早会错一拍。
-        this.craftTree = VoidWarehouseRecipes.Tree.compile(this.recipesByOutput);
-        this.craftScratch = new VoidWarehouseRecipes.Scratch(this.craftTree);
+        this.planner.rebuildTree(this.recipesByOutput);
     }
 
     /**
@@ -763,7 +649,7 @@ public final class VoidWarehouseData extends SavedData {
         this.rebuildRecipes();
         this.recipeGeneration++;
         // 新配方可能多出一格「可合成」虚拟条目 → 展示序与条目缓存都要重算
-        this.offers = null;
+        this.planner.invalidateOffers();
         this.unifiedOrder = null;
         this.amountOrder = null;
         this.setDirty();
@@ -928,7 +814,7 @@ public final class VoidWarehouseData extends SavedData {
      * 「删了还能合成」或「重启后删掉的又回来」。</p>
      *
      * <p>⚠️ 其中 {@code offers = null} 这一句<b>实际上是冗余的</b>：
-     * {@link #revalidateExchangeCache()} 的指纹里已经含 {@code recipeGeneration << 2}，
+     * {@code ExchangePlanner#revalidate()} 的指纹里已经含 {@code recipeGeneration << 2}，
      * 配方本一变，下一次取表就会把 {@code offers} 整体作废。变异自检实测过 ——
      * 只删掉这一句，删完立刻不可得那 12 条仍全绿。留着它是为了让「增」与「删」两条收尾
      * 能<b>逐行对照着读</b>；但别因此以为少写别的一句也无妨，真正兜底的是那个指纹。</p>
@@ -956,7 +842,7 @@ public final class VoidWarehouseData extends SavedData {
         // 删过之后就腾出空间了：下次再撞上限要重新提醒，
         // 不能因为「这辈子报过一次」就永久沉默。
         this.capWarned = false;
-        this.offers = null;
+        this.planner.invalidateOffers();
         this.unifiedOrder = null;
         this.amountOrder = null;
         this.setDirty();
@@ -1210,7 +1096,7 @@ public final class VoidWarehouseData extends SavedData {
      */
     private boolean put(ItemStack incoming) {
         BigInteger count = BigInteger.valueOf(incoming.getCount());
-        this.changedItems.add(incoming.getItem());
+        this.planner.noteChanged(incoming.getItem());
         Entry entry = this.find(incoming);
         if (entry == null) {
             Entry created = new Entry(incoming, count);
@@ -1257,7 +1143,7 @@ public final class VoidWarehouseData extends SavedData {
     private void consume(Entry entry, BigInteger amount) {
         // 记账必须先于 subtract：这一格可能因为扣到 0 而被摘掉，摘掉之后照样能拿到 template，
         // 但「先记后改」读起来没有歧义，也不依赖 Entry 的生命周期。
-        this.changedItems.add(entry.template().getItem());
+        this.planner.noteChanged(entry.template().getItem());
         entry.subtract(amount);
         if (entry.amount().signum() <= 0) {
             // Entry 没有覆写 equals，List#remove(Object) 按身份移除，正好只能摘掉这一格
@@ -1284,7 +1170,7 @@ public final class VoidWarehouseData extends SavedData {
         if (item == null || item == Items.AIR || amount.signum() <= 0) {
             return;
         }
-        this.changedItems.add(item);
+        this.planner.noteChanged(item);
         Entry entry = this.find(new ItemStack(item));
         if (entry == null) {
             Entry created = new Entry(new ItemStack(item), amount);
@@ -1636,53 +1522,21 @@ public final class VoidWarehouseData extends SavedData {
         return VoidWarehouseSettings.voidWarehouse && VoidWarehouseSettings.voidWarehouseExchange;
     }
 
-    /**
-     * 影响「虚拟条目」内容的全部开关的指纹：两个规则开关 + 配方本修订号。
-     *
-     * <p>为什么要合成一个 int 而不是分别比较：三个开关任意一个变了，{@link #offers} 与
-     * {@link #unifiedOrder} 都必须整体作废，而 {@link #amountOrder} 的<b>长度</b>依赖
-     * {@code unifiedOrder}，忘了清哪个都会留下幽灵格或者下标越界。
-     * 合成一个「只要变了就整体清空」的指纹，漏清的可能性从「三处」降成「一处」。</p>
-     */
-    private int virtualEntrySignature() {
-        int signature = this.recipeGeneration << 2;
-        if (VoidWarehouseSettings.voidWarehouse) {
-            if (VoidWarehouseSettings.voidWarehouseExchange) {
-                signature |= 1;
-            }
-            if (VoidWarehouseSettings.voidWarehouseCraft) {
-                signature |= 2;
-            }
-        }
-        return signature;
-    }
-
-    /**
-     * 开关或配方本变过就把「虚拟条目」与「统一展示序」几个缓存整体作废。
-     *
-     * <p>库存改动走 {@link #markChanged()} 已经清过一次，但<b>规则开关不走那条路</b> ——
-     * 它是 {@code /carpet voidWarehouseExchange false} 直接改的静态字段。
-     * 少了这一下，关掉规则后界面上那些「可兑」幽灵格会一直留着。</p>
-     *
-     * <p>开销就是一次 int 比较（外加两次布尔读），所以可以放在每次取缓存之前。</p>
-     */
-    private void revalidateExchangeCache() {
-        int signature = this.virtualEntrySignature();
-        if (this.exchangeCacheSignature != signature) {
-            this.exchangeCacheSignature = signature;
-            this.offers = null;
-            // 这里是「开关 / 配方本变了」，不是「库存变了」：必须真作废，不能像
-            // markChanged() 那样只标脏 —— 否则关掉规则后界面上那些「可兑」幽灵格
-            // 还要多挂一个 tick。
-            this.offersStale = false;
-            this.offersTick = Long.MIN_VALUE;
-            this.unifiedOrder = null;
-            this.amountOrder = null;
-        }
-    }
-
-
     // ------------------------------------------------------------------ 兑换规划（委托）
+
+    /**
+     * 合成页要的全部条目（9 合 1 可兑 + 已学配方可合成）。实现见 {@link ExchangePlanner#offers()}。
+     *
+     * <p>留在 Data 的只剩两件事：先让规划器核对「开关 / 配方本」指纹，变了就顺手把仓库页
+     * 的展示序缓存也作废（那两个缓存描述的是<b>仓库页</b>，不是可兑表），然后取表。</p>
+     */
+    public List<ExchangeOffer> exchangeOffers() {
+        if (this.planner.revalidate()) {
+            this.unifiedOrder = null;
+            this.amountOrder = null;
+        }
+        return this.planner.offers();
+    }
 
     /** 给兑换引擎看的库存快照。实现见 {@link ExchangePlanner}。 */
     public Map<String, BigInteger> exchangeStock() {
@@ -2051,97 +1905,6 @@ public final class VoidWarehouseData extends SavedData {
     }
 
     /**
-     * 合成页的全部内容（9 合 1 可兑 + 已学配方可合成），按创造模式物品栏顺序排好
-     * （缓存，任何改动即失效）。
-     *
-     * <p><b>入选条件（2026-11-20 改）</b>：9 合 1 条目仍然是「现在真的兑得出至少 1 个」；
-     * 但<b>配方条目不再要求做得出来</b> —— 有配方的产物一律列出，做不出的那几条
-     * {@code obtainable == 0}，由 tooltip 把缺料的行标红。玩家明确要求「缺原料不要隐藏」：
-     * 藏起来他既不知道这件东西有配方，也不知道到底差什么。代价是清单变长（满本约 746 条），
-     * 但合成页本来就是「我还能做多少」的目录，而不是「现在立刻能拿什么」的清单。</p>
-     *
-     * <p>旧口径（截至 2026-11-17）是「只列现在真的做得出的」，理由是会混进几百条做不动的噪音；
-     * 现在用「红色缺料提示」替代「隐藏」，噪音换成了可行动的信息。</p>
-     *
-     * <p>🔴 <b>「这件物品仓库里已经有了」不再让它消失</b>（2026-11-17）。老版本有这条，
-     * 结果玩家存了两块铁锭就再也看不到「铁锭」的合成条目 —— 想再做六十块也做不到，
-     * 而合成页存在的理由恰恰是「我已经有了一点，还想做更多」。
-     * 当初加这条是为了避免同一件东西占两格（玩家会以为能拿两份），这个顾虑现在由
-     * <b>页面分离</b>解决：仓库页只画真实格，合成页只画这一份清单，两格永远不会同页出现。</p>
-     *
-     * <p><b>两类的先后与去重</b>：9 合 1 先算，配方扣料后算，且<b>已有 9 合 1 条目的物品
-     * 不再生成配方条目</b> —— 同一件东西在界面上出现两格（一格写「可兑」一格写「可合成」）
-     * 会让玩家以为能拿两份。优先级给 9 合 1，因为它是「原版真有这条换算」，
-     * 有完整价值体系防刷，口径比玩家自选配方更硬。</p>
-     */
-    public List<ExchangeOffer> exchangeOffers() {
-        this.revalidateExchangeCache();
-        if (this.offers != null && (!this.offersStale || this.offersTick == serverTick)) {
-            // 第二个条件就是「按 tick 合并」的全部内容：
-            //   · 本 tick 已经算过一次 → 这一 tick 里再怎么改库存，返回的仍是这一份；
-            //   · 界面只在 tick 边界渲染，所以同一 tick 内所有人看到的本来就是同一帧，
-            //     多算的那 N−1 次纯属浪费（每次 1.6 ms）。
-            // 下一个 tick 的第一次读会因为 offersTick != serverTick 而重算，最多旧一 tick。
-            //
-            // 这是**有意的取舍**：用「最多 1 tick 的陈旧」换「tick 时间有上界」。
-            // 拿旧名单去点击是安全的 —— 取出路径一律重新规划（VoidWarehouseMenu#withdrawFrom
-            // → data.withdraw() / #withdrawShulkerBox → planExchangeMax），凑不出来就是空操作，
-            // 不会凭空造物；名单下标也有界检查（见 displaySlotAt），不会越界。
-            return this.offers;
-        }
-        // 「标脏了、但其实什么都没变」是一条真实且高频的路径：容器的 setChanged() 会调
-        // markChanged()，而它在一个格子的点击里能被调好几次。这种情况直接沿用上一份 ——
-        // 9 合 1 与配方扣料都是库存的纯函数，库存没变就没有任何理由重算。
-        //
-        // 判据是 changedItems 为空：三个原语只要真的动了数量就一定往里记过，
-        // 所以「空」等价于「一格都没变」（完备性见 changedItems 的注释）。
-        // craftCacheBusted 必须一起看：clearContent() 会把库存整体清空并置起这个标志，
-        // 但它<b>不逐件记账</b>（changedItems 是空的），少了这个判断就会把上一份
-        // 「还带着已经不存在的物品」的表当新表返回。这个洞是写完自检才想到的 ——
-        // M 组每次都先 clearContent() 再灌料，脏集合立刻又非空，正好盖住了它。
-        if (this.offers != null && this.changedItems.isEmpty() && !this.craftCacheBusted) {
-            this.offersStale = false;
-            this.offersTick = serverTick;
-            return this.offers;
-        }
-        List<ExchangeOffer> built = new ArrayList<>();
-        if (exchangeEnabled()) {
-            this.collectNineInOneOffers(built);
-        }
-        if (craftEnabled()) {
-            this.rebuildCraftCache();
-            // 已经有 9 合 1 条目的物品不重复出现（见本方法的注释）。
-            //
-            // <b>比较之前必须先把两边的 id 口径统一</b>：9 合 1 表的 itemId 只留 path
-            // （{@code "iron_ingot"}，见 VoidWarehouseExchangeBootstrap），而 collectCraftOffers
-            // 手里的是 VoidWarehouseRecipeBook.idOf 给的全名（{@code "minecraft:iron_ingot"}）。
-            // 拿 path 去 contains 全名<b>永远为 false</b> —— 这段去重曾经一次都没生效过：
-            // 只要玩家学了一条「铁锭 → 铁块」这种恰好也在 9 合 1 表里的配方，同一件东西就会
-            // 占两格（一格写「可兑」一格写「可合成」），玩家会以为能拿两份。之前没暴露，是因为
-            // 手头的语料里 9 合 1 与配方本没有交集。两边唯一的共同真相是 Item 对象本身，
-            // 所以只在边界上翻译一次；翻译不出来的（这个版本没这件物品）原样留着，至少不比丢。
-            java.util.Set<String> taken = new java.util.HashSet<>(built.size() * 2);
-            for (ExchangeOffer offer : built) {
-                // 先补命名空间再翻译。<b>不能</b>拿 9 合 1 的 itemOf 直接吃全名：
-                // Identifier#withDefaultNamespace 对已经带冒号的字符串会拼成
-                // {@code minecraft:minecraft:iron_block} 并当场抛 IdentifierException
-                // （实测过，把整组自检炸掉了）。而 RecipeBook.itemOf 走 tryParse，
-                // 两种口径都认，于是这里是唯一需要知道口径差异的地方。
-                String raw = offer.itemId();
-                String full = raw.indexOf(':') >= 0 ? raw : "minecraft:" + raw;
-                String canonical = VoidWarehouseRecipeBook.idOf(VoidWarehouseRecipeBook.itemOf(full));
-                taken.add(canonical != null ? canonical : raw);
-            }
-            this.collectCraftOffers(built, taken);
-        }
-        built.sort(Comparator.comparingInt(offer -> VoidWarehouseSort.rankOf(offer.template())));
-        this.offers = List.copyOf(built);
-        this.offersStale = false;
-        this.offersTick = serverTick;
-        return this.offers;
-    }
-
-    /**
      * 由 {@link VoidWarehouseExtension#onTick} 每 tick 调用一次，记下当前的服务端 tick。
      *
      * <p>只服务于 {@link #exchangeOffers()} 的「按 tick 合并」：同一 tick 内不重复重算。
@@ -2159,301 +1922,6 @@ public final class VoidWarehouseData extends SavedData {
      */
     public static long nowTick() {
         return serverTick;
-    }
-
-    /** 收集 9 合 1 的「可兑」条目（原 {@code exchangeOffers} 的主体） */
-    private void collectNineInOneOffers(List<ExchangeOffer> built) {
-        VoidWarehouseExchange.Table table = VoidWarehouseExchange.active();
-        VoidWarehouseExchange.Stock stock = VoidWarehouseExchange.Stock.of(this.exchangeStock());
-        for (String itemId : table.items()) {
-            Item item = VoidWarehouseExchangeBootstrap.itemOf(itemId);
-            // 🔴 这里曾经还有一条 `amountOf(item) > 0 → continue`：仓库里只要有 1 个，
-            //    这一条「可兑」就整体消失。它本来是为了避免同一件东西占两格
-            //    （真实格 + 可兑格，玩家以为能拿两份）—— 可「已经有两块铁锭，
-            //    想再做六十块」也被一起堵死了，而合成页正是为这件事存在的。
-            //    现在仓库页只画真实格（见 unifiedOrder），两格根本不会同时出现在同一页，
-            //    这条早退没有存在理由。
-            if (item == null) {
-                continue;
-            }
-            // 可兑数量的上限<b>由本族库存推出来</b>，不是一个固定值。
-            // 曾经写死过「一组 64」（盒模式下永远只装 1/27 盒），又改成「一盒容量 1728」
-            // （仓库里只有 81 个铁锭时，铁块那格显示 1728 —— 跟仓库里有什么毫无关系）。
-            // 两次都被玩家指出不合理。见 VoidWarehouseExchange#maxObtainable。
-            // 顺带的好事：本族没料时上界是 0，直接跳过，省掉一次注定失败的规划。
-            BigInteger cap = VoidWarehouseExchange.maxObtainable(table, itemId, stock);
-            if (cap.signum() <= 0) {
-                continue;
-            }
-            VoidWarehouseExchange.Plan plan = VoidWarehouseExchange.planMax(table, itemId, cap, stock);
-            if (plan == null || plan.amount().signum() <= 0) {
-                continue;
-            }
-            // 🔴 2026-11-22：只有「账目里扣了别的物品」才算可兑 / 可合成。
-            //
-            // 这条挡的是「仓库里有什么就列什么」：4:1 原料族（兔子皮 / 蜜脾 / 海晶碎片 /
-            // 红砖 / 下界砖 …）的原料侧、以及只能拆不能合的骨头，原版都没有反向配方；
-            // 可它们的库存会被 maxObtainable 算成「可兑数量」，plan 也只是把目标自己
-            // 从仓库里取出来 —— 界面于是写出「可合成 8 个，用 兔子皮 8 个」。
-            // 玩家 2026-11-22 报的就是这条：「明明不支持逆向合成，却出现在合成页」。
-            //
-            // 判据必须是「这份计划」而不是「这张表能不能造」：后者只证明理论上能造，
-            // 证明不了现在真能造（仓库里一块兔子皮都没有时，皮革那格同样只是自己的库存）。
-            if (!VoidWarehouseExchange.isRealConversion(plan, itemId)) {
-                // 账目只动了它自己。两种可能，必须分开处理：
-                //   ① 原版根本没有反向配方（兔子皮 / 蜜脾 / 红砖 …）—— 这一格纯属把仓库页
-                //      抄到合成页，整条丢掉；
-                //   ② 有配方，只是「现货先把这一格撑起来了」—— 海晶灯 8 个 + 碎片 8 + 晶体 8
-                //      时上限只算到 1（多原料配方的硬顶），取 1 个正好被现货满足，账目就只剩
-                //      海晶灯自己。要救回来：把目标自己的库存当 0 再问一次，
-                //      问得出几个就是真能造几个（见 VoidWarehouseExchange#planMaxFromIngredients）。
-                plan = VoidWarehouseExchange.planMaxFromIngredients(table, itemId, cap, stock);
-                if (plan == null || plan.amount().signum() <= 0
-                        || !VoidWarehouseExchange.isRealConversion(plan, itemId)) {
-                    continue;
-                }
-            }
-            // 「一次取货实际能拿到多少」一律交给规划器收敛，**不许自己算**：
-            // min(堆叠上限, obtainable) 会给出 64，而真值是 63（按整块拆、不留零头，
-            // 见 VoidWarehouseExchange#drain 第 ③ 条路）。这两个数写反就是「tooltip 说 64、
-            // 实际给 63」—— 跟玩家连着报两次的「凭空常数」是同一类毛病。
-            ItemStack sample = new ItemStack(item);
-            // 两个「一次能取多少」交给惰性算源（见 ExchangeOffer#bulkSource 的说明）：
-            // 建表时不问规划器，只有真正要画 / 真正要取货的时候才问，且只问一次。
-            BigInteger obtainable = plan.amount();
-            int bulkCap = Math.max(1, sample.getMaxStackSize());
-            int boxCap = VoidWarehouseShulker.capacity(sample);
-            built.add(new ExchangeOffer(itemId, sample, obtainable,
-                    () -> takeAmount(table, itemId, obtainable, bulkCap, stock),
-                    () -> takeAmount(table, itemId, obtainable, boxCap, stock),
-                    plan.deltas(), false));
-        }
-    }
-
-    /**
-     * 把缓存里<b>根本没有配方</b>（{@code null}）的产物滤掉，其余按遍历序交给上层排序。
-     *
-     * <p>⚠️ 2026-11-20 起「此刻做不出来」不再等于 {@code null}：那种条目现在是
-     * {@code obtainable == 0} 的正常条目，必须留在清单里（缺料行要在 tooltip 里标红）。</p>
-     *
-     * <p>{@code taken} 是本次 9 合 1 已经占掉的物品 id —— 同一件东西在界面上出现两格
-     * 会让玩家以为能拿两份，优先级给 9 合 1（理由见 {@link #exchangeOffers()}）。</p>
-     *
-     * <p><b>{@code taken} 的口径必须与 {@code offer.itemId()} 一致</b>（这里一律是全命名空间）。
-     * 曾经这里装的是 9 合 1 的 path 口径，而比的是全名 —— {@code Set#contains} 恒为
-     * {@code false}，整段去重是死代码。翻译放在调用方而不是这里，是因为只有
-     * {@link #exchangeOffers()} 同时看得见两种口径。</p>
-     *
-     * <p>滤在<b>取表时</b>而不是算的时候：9 合 1 的条目每个 tick 都可能变，
-     * 但那不该让配方账重算一遍。</p>
-     */
-    private void collectCraftOffers(List<ExchangeOffer> built, java.util.Set<String> taken) {
-        for (ExchangeOffer offer : this.craftOffers.values()) {
-            if (offer == null || taken.contains(offer.itemId())) {
-                continue;
-            }
-            built.add(offer);
-        }
-    }
-
-    /**
-     * 只重算<b>受影响的那些产物</b>的「可合成」条目。
-     *
-     * <h2>为什么不是「按 (配方, 库存版本) 缓存到 tick 级」</h2>
-     * <p>原本的设计是给 {@code maxCraftable} 加一张 {@code (recipeId, stockVersion)} 的缓存，
-     * 让列表与取货路径共用。实测<b>命中率 0%</b>：一次取货必然改库存，
-     * {@link #markChanged()} 随之推进版本，于是「同一个版本里再问同一条配方」在真实操作序列里
-     * 根本不会发生（60 次取货、65 次调用，重复 0 次）。真正在重复的是<b>整张表</b>：
-     * 改一格库存，746 个产物全部重算，而其中只有 13 个的结果会变。</p>
-     *
-     * <h2>凭什么「只有 13 个会变」</h2>
-     * <p>产物的结果只依赖它候选配方<b>整条闭包</b>里那些物品的数量（外加它自己的数量，
-     * 决定它出不出现在界面上）。把这张依赖集记下来，改动一格就只碰「依赖集里含那一格」的产物
-     * —— 实测平均 13.0 个（占 746 个产物的 1.7%），中位数 1~5 个，最坏是
-     * {@code minecraft:oak_log}：184 个（24.7%），所以最坏情况也不会退化成整批。</p>
-     *
-     * <p>依赖集只在配方本换版时重建（{@link #buildCraftDeps()}）：闭包由配方结构决定，
-     * 与数量无关，库存怎么变都不会改变依赖关系。</p>
-     */
-    private void rebuildCraftCache() {
-        if (this.craftCacheGeneration != this.recipeGeneration) {
-            this.craftDeps = this.buildCraftDeps();
-            this.craftOffers = new java.util.LinkedHashMap<>(Math.max(16, this.craftDeps.size() * 2));
-            // 一次取好整棵树的库存，全部产物共用 —— 这是本版最实的一笔：
-            // 旧路径是「每条配方各取一次闭包」，满本合计 7,478 次 amountOfId、866 个 HashMap。
-            // 每条配方各取一次闭包（满本 866 次）—— 不能几条配方共用一份：
-            // 同名产物的多条配方共用会让闭包的深度预算互相挤占，深层链会算少。
-            for (String itemId : this.craftDeps.keySet()) {
-                this.craftOffers.put(itemId, this.computeCraftOffer(itemId));
-            }
-        } else if (this.craftCacheBusted || this.changedItems.size() > CRAFT_DIRTY_LIMIT) {
-            // 每条配方各取一次闭包（满本 866 次）—— 不能几条配方共用一份：
-            // 同名产物的多条配方共用会让闭包的深度预算互相挤占，深层链会算少。
-            for (String itemId : this.craftDeps.keySet()) {
-                this.craftOffers.put(itemId, this.computeCraftOffer(itemId));
-            }
-        } else if (!this.changedItems.isEmpty()) {
-            java.util.Set<String> dirty = new java.util.HashSet<>(this.changedItems.size() * 2);
-            for (Item item : this.changedItems) {
-                String itemId = VoidWarehouseRecipeBook.idOf(item);
-                if (itemId != null) {
-                    dirty.add(itemId);
-                }
-            }
-            for (Map.Entry<String, java.util.Set<String>> entry : this.craftDeps.entrySet()) {
-                java.util.Set<String> deps = entry.getValue();
-                boolean hit = false;
-                for (String itemId : dirty) {
-                    if (deps.contains(itemId)) {
-                        hit = true;
-                        break;
-                    }
-                }
-                if (hit) {
-                    this.craftOffers.put(entry.getKey(), this.computeCraftOffer(entry.getKey()));
-                }
-            }
-        }
-        // 三个分支共用这一处收口：中途抛异常时 generation 不会前进、脏集合也不会被清掉，
-        // 下一次自然是整批重来 —— 失败方向必须是「多算」而不是「少算」。
-        this.craftCacheGeneration = this.recipeGeneration;
-        this.craftCacheBusted = false;
-        this.changedItems.clear();
-    }
-
-    /**
-     * 产物 id → 影响它结果的物品 id 集合。
-     *
-     * <p>配方本空时返回空表。除此之外每一项<b>必然</b>包含产物自己（理由见
-     * {@link #craftDeps}），再并上每条候选配方整条闭包的键集 ——
-     * 只要键集不要值，因为键集由配方结构决定、与数量无关。</p>
-     */
-    private Map<String, java.util.Set<String>> buildCraftDeps() {
-        Map<String, java.util.Set<String>> deps = new java.util.LinkedHashMap<>();
-        for (Map.Entry<String, List<VoidWarehouseRecipes.Recipe>> group : this.recipesByOutput.entrySet()) {
-            java.util.Set<String> items = new java.util.HashSet<>();
-            items.add(group.getKey());
-            for (VoidWarehouseRecipes.Recipe recipe : group.getValue()) {
-                items.addAll(VoidWarehouseRecipes.stockClosure(recipe, this.recipesByOutput,
-                        key -> BigInteger.ZERO).keySet());
-            }
-            deps.put(group.getKey(), items);
-        }
-        return deps;
-    }
-
-    /**
-     * 算一个产物此刻的「可合成」条目（仓库里没货、且有已学配方、且<b>此刻真的做得出来</b>）。
-     *
-     * <h2>为什么这里不用 9 合 1 的「探针」那一套</h2>
-     * <p>9 合 1 的 {@code planMax} 要从上界往下逐个试，因为「能拿 5 个不一定能拿 4 个」（拆整块会跳档）。
-     * 配方扣料<b>没有这个跳档</b>：原料按倍数扣，能做 {@code n} 次就一定能做 {@code 1..n} 次
-     * （{@code ceil} 是单调的，往下钻的层数也只会变少）。所以这里只需要一次上界 + 一次二分，
-     * 探针数是 {@code ⌈log₂(上界+1)⌉}，而不是把上界一路试到 63、62……</p>
-     *
-     * <p>⚠️ 这里以前写的是「上界虚高最多退 64 次，正常数据里第一次就成」——<b>那句话是错的</b>，
-     * 而且是本轮压测直接证伪的：满本 1236 条配方、每种原料上万时，上界的相对误差只有 6%~33%，
-     * 但真值本身在万位，于是<b>绝对</b>虚高也在千位（实测 P50 = 3,328 次），64 次退让永远走不到，
-     * 21% 的配方被判成「做不出」而整格从界面消失。改成二分之后，探针数与虚高多少无关。
-     * 详见 {@code docs/配方本满本并发测试报告.md}。</p>
-     */
-    private ExchangeOffer computeCraftOffer(String itemId) {
-        Item item = VoidWarehouseRecipeBook.itemOf(itemId);
-        // 与 collectNineInOneOffers 同一条口径：不再因为「仓库里已经有」而返回 null。
-        // 合成页要回答的是「我现在还能再做几个」，那是个与存量无关的问题。
-        if (item == null) {
-            return null;
-        }
-        VoidWarehouseRecipes.Node node = this.craftTree.node(itemId);
-        if (node == null || node.recipes.length == 0) {
-            return null;
-        }
-        // 同一产物可能有多条配方：取「做得最多」的那一条来算上限与账单，
-        // 与 planCraft 的「逐条试、第一条能做的就用」不冲突 —— 那边保证能给出至少这么多个。
-        // 🔴 每条配方各取一次闭包，绝不共用：同名产物的多条配方一旦共用一份闭包，
-        // 遍历时先扫到的分支会把中间产物标成「已访问」，后扫到的深层分支因此钻不下去，
-        // 闭包比逐条取更浅 —— 表现就是「仓库里明明有原料却算成做不了」。
-        // 判据见 Tree#stockArray 与离线审计的 D 组（差异集合必须与 R3 完全相同）。
-        VoidWarehouseRecipes.RecipeNode best = null;
-        BigInteger maxOut = BigInteger.ZERO;
-        BigInteger[] bestStock = null;
-        for (VoidWarehouseRecipes.RecipeNode recipe : node.recipes) {
-            BigInteger[] stock = this.craftTree.stockArray(recipe, this::amountOfId);
-            BigInteger out = VoidWarehouseRecipes.maxCraftable(this.craftTree, recipe, stock, this.craftScratch);
-            if (out.compareTo(maxOut) > 0) {
-                maxOut = out;
-                best = recipe;
-                bestStock = stock;
-            }
-        }
-        if (best == null || maxOut.signum() <= 0) {
-            // 🔴 现在<b>不再隐藏</b>：做不出来的产物照样进清单（obtainable = 0），
-            // 由 tooltip 把缺料的行标红。玩家要求「缺原料不要藏起来」——
-            // 藏起来的话他既不知道这件东西有配方，也不知道到底差什么。
-            //
-            // 诊断取「学会顺序里的第一条」：{@link #planCraft} 的精确请求正是按这个顺序
-            // 逐条试，两处口径一致，于是界面说缺的料，就是真点下去会走的那条配方缺的料。
-            // 诊断本身是惰性的（ExchangeOffer#shortfall），建表时只挂一个算源，不跑模拟。
-            VoidWarehouseRecipes.RecipeNode chosen = node.recipes[0];
-            ItemStack sample = new ItemStack(item);
-            return new ExchangeOffer(itemId, sample, BigInteger.ZERO,
-                    () -> BigInteger.ZERO, () -> BigInteger.ZERO, List.of(), true,
-                    () -> this.missingOf(chosen));
-        }
-        // 账单 = 做满 maxOut 个要扣的原料（全部是负数）。余量不入账目：
-        // tooltip 的「用 X 12 个」说的是成本，「找回」那一段对配方扣料是噪音
-        // （产物多出来的部分会静静回到仓库，玩家不需要为此读一行字）。
-        VoidWarehouseRecipes.Plan plan = VoidWarehouseRecipes.plan(this.craftTree, best, maxOut, bestStock, this.craftScratch);
-        if (plan == null) {
-            return null;
-        }
-        List<VoidWarehouseExchange.Delta> cost = new ArrayList<>(plan.consumed().size());
-        for (Map.Entry<String, BigInteger> entry : plan.consumed().entrySet()) {
-            if (entry.getValue().signum() > 0) {
-                cost.add(new VoidWarehouseExchange.Delta(entry.getKey(), entry.getValue().negate()));
-            }
-        }
-        ItemStack sample = new ItemStack(item);
-        // 一次动作实际能拿多少：配方扣料是「做 n 次就给 n 份」，没有拆整块的跳档，
-        // 所以这里就是「上限与可做数量的较小者」—— 这个算式在<b>这条路径上</b>是精确的，
-        // 与 9 合 1 那边必须问规划器的情况不同（理由见 takeAmount 的注释）。
-        long maxStack = Math.max(1, sample.getMaxStackSize());
-        BigInteger bulk = maxOut.min(BigInteger.valueOf(maxStack));
-        BigInteger boxed = maxOut.min(BigInteger.valueOf(Math.max(1, VoidWarehouseShulker.capacity(sample))));
-        return new ExchangeOffer(itemId, sample, maxOut, bulk, boxed, cost, true);
-    }
-
-    /**
-     * 「做一次这条配方缺什么」—— 只为 tooltip 服务，<b>惰性调用</b>。
-     *
-     * <p>库存快照必须与规划时同一口径：{@code stockArray} 取整条闭包，
-     * 与 {@link #computeCraftOffer} 里算 {@code maxCraftable} 用的是同一个方法。
-     * 缺料诊断跑的是同一个模拟器（见 {@code VoidWarehouseRecipes#shortfall}），
-     * 所以「界面标红的那几项」与「规划器判定失败的那几项」按定义一致。</p>
-     */
-    private VoidWarehouseRecipes.Shortfall missingOf(VoidWarehouseRecipes.RecipeNode recipe) {
-        BigInteger[] stock = this.craftTree.stockArray(recipe, this::amountOfId);
-        return VoidWarehouseRecipes.shortfall(this.craftTree, recipe, BigInteger.ONE,
-                stock, this.craftScratch);
-    }
-
-    /**
-     * 一次取货动作（左键一盒 / 右键一组）<b>实际能拿到多少</b>：把上限交给规划器收敛，取回真值。
-     *
-     * <p>为什么不直接写 {@code min(上限, obtainable)}：那个算式在「仓库里只有上级」时会高估 ——
-     * 9 个铜块、一组 64，算式给 64，而实际只能给 63（拆 7 块 = 63；要 64 就得拆 8 块、
-     * 把 8 个零头留在仓库里，而这个动作已经被否掉了）。
-     * 所以 tooltip 上的每一个数字都要走这里，宁可多跑一次规划，也不让界面写出一个做不到的数。</p>
-     */
-    private static BigInteger takeAmount(VoidWarehouseExchange.Table table, String itemId,
-                                         BigInteger obtainable, long cap,
-                                         VoidWarehouseExchange.Stock stock) {
-        BigInteger limit = obtainable.min(BigInteger.valueOf(Math.max(1, cap)));
-        if (limit.signum() <= 0) {
-            return BigInteger.ZERO;
-        }
-        VoidWarehouseExchange.Plan plan = VoidWarehouseExchange.planMax(table, itemId, limit, stock);
-        return plan == null ? BigInteger.ZERO : plan.amount();
     }
 
     // ------------------------------------------------------------------ 统一展示序
@@ -3115,8 +2583,7 @@ public final class VoidWarehouseData extends SavedData {
         this.index.clear();
         // 整体清空没有逐件记账的机会：让下一次重算把每个产物都算一遍。
         // 依赖集不用重建 —— 配方结构没变，只是全部库存归零。
-        this.craftCacheBusted = true;
-        this.changedItems.clear();
+        this.planner.bustCraftCache();
         this.markChanged();
     }
 
@@ -3172,12 +2639,12 @@ public final class VoidWarehouseData extends SavedData {
         // offers 只标脏、**不置空**：置空会让「同一 tick 内的下一次读」立刻重算一次，
         // 而一次重算约 1.6 ms。20 个玩家在同一 tick 里各做一次动作、各刷新一次界面，
         // 就是 20 次重算 ≈ 30 ms（实测占掉 61% 的 tick 预算）。重算按 tick 合并，
-        // 见 exchangeOffers()。
+        // 见 ExchangePlanner#offers()。
         //
         // unifiedOrder 必须**立刻**作废：它存的是 entries 的下标，取空一格就会让后面
         // 全部前移，留着旧数组轻则显示错格、重则数组越界。它重建只要一次 O(n) 归并
         // （几十微秒），不是瓶颈，这里不许偷懒。
-        this.offersStale = true;
+        this.planner.markStale();
         this.unifiedOrder = null;
         this.setDirty();
     }

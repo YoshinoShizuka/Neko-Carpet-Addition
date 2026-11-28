@@ -938,7 +938,11 @@ public class VoidWarehouseMenu extends ChestMenu {
             return;
         }
         // 背包塞不下：把没放下的那部分还回仓库（走 returnUnplaced，不受筛选规则影响，绝不丢东西）
-        withdrawal.returnUnplaced(withdrawal.taken() - moved.getCount());
+        // 🔴 传 0 = 「保留 0 个」= 剩余全部退回。
+        //   不能写成「已放下的数量」：moved 与 withdrawal.stack() 是同一个 ItemStack 引用，
+        //   moveItemStackTo 已经就地 shrink 了它，所以 withdrawal.taken() 此刻已经等于「剩余」,
+        //   taken() - moved.getCount() 恒为 0 —— 结果是对的，但那个算式是假的，会误导后来的人。
+        withdrawal.returnUnplaced(0);
         if (player instanceof ServerPlayer serverPlayer) {
             serverPlayer.sendSystemMessage(this.msgInvFull());
         }

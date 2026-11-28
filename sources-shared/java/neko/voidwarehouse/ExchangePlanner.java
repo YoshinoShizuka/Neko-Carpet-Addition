@@ -21,7 +21,7 @@ import net.minecraft.world.item.ItemStack;
  *       包括 9 合 1 换算、配方递归扣料、和两者的上限计算；以及<b>可兑表本身</b>
  *       （{@link #offers()}、配方缓存、脏集合、按 tick 合并）；</li>
  *   <li><b>不在这里</b>：执行那张账（{@code VoidWarehouseData#applyExchange}）、
- *       任何库存写入、以及仓库页的展示序（{@code unifiedOrder} / {@code amountOrder}）。</li>
+ *       任何库存写入、以及仓库页的展示序（{@link WarehouseDisplayOrder}）。</li>
  * </ul>
  *
  * <p>与 Data 的接口刻意做窄：Data 只在库存 / 配方本变化时调五个失效口
@@ -490,7 +490,7 @@ final class ExchangePlanner {
      * 那些幽灵格还要多挂一个 tick。开销就是一次 int 比较（外加两次布尔读），
      * 所以可以放在每次取表之前。</p>
      *
-     * <p>展示序那两个缓存（{@code unifiedOrder} / {@code amountOrder}）留在 Data 里：
+     * <p>展示序那两个缓存（{@link WarehouseDisplayOrder}）挂在 Data 名下：
      * 它们是仓库页的东西，不是可兑表的东西，所以这里只回一个布尔值让 Data 自己去清。</p>
      */
     boolean revalidate() {
@@ -509,8 +509,8 @@ final class ExchangePlanner {
      * 影响「虚拟条目」内容的全部开关的指纹：两个规则开关 + 配方本修订号。
      *
      * <p>为什么要合成一个 int 而不是分别比较：三个开关任意一个变了，{@link #offers} 与
-     * Data 的 {@code unifiedOrder} 都必须整体作废，而 {@code amountOrder} 的<b>长度</b>依赖
-     * {@code unifiedOrder}，忘了清哪个都会留下幽灵格或者下标越界。
+     * Data 的 {@link WarehouseDisplayOrder} 都必须整体作废，而数量序的<b>长度</b>依赖
+     * 统一序，忘了清哪个都会留下幽灵格或者下标越界。
      * 合成一个「只要变了就整体清空」的指纹，漏清的可能性从「三处」降成「一处」。</p>
      */
     private int virtualEntrySignature() {
@@ -630,7 +630,7 @@ final class ExchangePlanner {
             //    这一条「可兑」就整体消失。它本来是为了避免同一件东西占两格
             //    （真实格 + 可兑格，玩家以为能拿两份）—— 可「已经有两块铁锭，
             //    想再做六十块」也被一起堵死了，而合成页正是为这件事存在的。
-            //    现在仓库页只画真实格（见 unifiedOrder），两格根本不会同时出现在同一页，
+            //    现在仓库页只画真实格（见 WarehouseDisplayOrder），两格根本不会同时出现在同一页，
             //    这条早退没有存在理由。
             if (item == null) {
                 continue;

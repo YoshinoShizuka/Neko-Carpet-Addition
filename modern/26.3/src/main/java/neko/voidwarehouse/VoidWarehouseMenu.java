@@ -56,7 +56,7 @@ import java.util.Set;
  * <p>仓库的默认顺序<b>只取决于物品本身</b>，按<b>创造模式物品栏顺序</b>排
  * （见 {@link VoidWarehouseSort}）—— 与「谁先存进来」彻底无关，所以
  * <b>取空之后再存回来还是待在原来的位置</b>，不会掉到队尾。</p>
- * <p>开关打开后换成<b>数量从大到小</b>排列（{@link VoidWarehouseData#amountOrder()}）：
+ * <p>开关打开后换成<b>数量从大到小</b>排列（{@link WarehouseDisplayOrder#byAmount()}）：
  * 数量相同的物品仍按创造栏顺序，所以不会互相抖动。<b>它只改显示</b>，
  * 仓库里存放的东西一个字都不动，关掉就立刻回到创造栏顺序。</p>
  *

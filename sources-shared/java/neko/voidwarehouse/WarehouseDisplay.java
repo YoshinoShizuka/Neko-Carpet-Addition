@@ -27,7 +27,7 @@ import net.minecraft.world.item.component.ItemLore;
  * <ul>
  *   <li><b>在这里</b>：文案与数字怎么摆 —— 动词（合成 / 拆出）、账单行、缺料行、
  *       一次能拿多少、盒模式操作行；</li>
- *   <li><b>不在这里</b>：展示序（{@code unifiedOrder} 那套要同时看库存与可兑表）、
+ *   <li><b>不在这里</b>：展示序（{@link WarehouseDisplayOrder}，要同时看库存与可兑表）、
  *       数量的真值（恒取 {@link ExchangeOffer} 里规划器算出来的数，不许自己乘）。</li>
  * </ul>
  *

@@ -26,7 +26,7 @@ import net.minecraft.world.item.Items;
  *   <li><b>不在这里</b>：作废哪些缓存由 {@link VoidWarehouseData} 决定 ——
  *       本类只调它的 {@code markChanged} / {@code noteChanged} / {@code dropUnifiedOrder} /
  *       {@code saveDirty}。库存变了要连带清掉数量序、可兑表、存档脏标记，那是 Data 的知识；</li>
- *   <li><b>也不在这里</b>：展示序（{@code unifiedOrder} 要同时看库存与可兑表）、
+ *   <li><b>也不在这里</b>：展示序（{@link WarehouseDisplayOrder}，要同时看库存与可兑表）、
  *       空潜影盒材料、配方本、存档格式。</li>
  * </ul>
  *

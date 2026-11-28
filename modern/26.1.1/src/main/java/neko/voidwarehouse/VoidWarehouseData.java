@@ -63,7 +63,7 @@ import java.util.Optional;
  * <h2>两种视图顺序</h2>
  * <ul>
  *   <li><b>默认</b>：就是 {@link WarehouseStore#entries()} 本身的顺序（创造栏顺序）；</li>
- *   <li><b>数量排序</b>（界面里第 6 行槽位 51 的开关）：{@link #amountOrder()} 给出一份
+ *   <li><b>数量排序</b>（界面里第 6 行槽位 51 的开关）：{@link WarehouseDisplayOrder#byAmount()} 给出一份
  *       「数量从大到小」的视图映射（数量相同仍按创造栏顺序，不会同数量的物品互相抖动）。
  *       它<b>只改显示</b>，仓库本体的顺序一个字都不动。</li>
  * </ul>
@@ -187,9 +187,6 @@ public final class VoidWarehouseData extends SavedData {
      */
     private boolean loadedSuspicious;
 
-    /** 数量降序视图的缓存（视图下标 → 展示序号）；任何改动都会把它置空 */
-    private int[] amountOrder;
-
     /** 库存本体（清单 + 索引 + 统计缓存 + 顺序）。见 {@link WarehouseStore}。 */
     private final WarehouseStore store = new WarehouseStore(this);
 
@@ -215,15 +212,11 @@ public final class VoidWarehouseData extends SavedData {
      */
     private static long serverTick;
 
-    /**
-     * 统一展示序缓存（{@link #unifiedOrder()}）：真实库存格与可兑条目按创造栏顺序归并后的序列。
-     *
-     * <p>编码：值 {@code >= 0} = {@link WarehouseStore#entries()} 下标；值 {@code < 0} = 可兑条目 {@code -(下标 + 1)}。</p>
-     */
-    private int[] unifiedOrder;
-
     /** 配方本（学 / 忘 / 查 / 浏览序）。见 {@link LearnedRecipes}。 */
     private final LearnedRecipes recipeBook = new LearnedRecipes(this);
+
+    /** 仓库页的展示序（两个派生缓存 + 作废门）。见 {@link WarehouseDisplayOrder}。 */
+    private final WarehouseDisplayOrder displayOrder = new WarehouseDisplayOrder(this);
 
     public VoidWarehouseData() {
     }
@@ -413,7 +406,7 @@ public final class VoidWarehouseData extends SavedData {
     // ------------------------------------------------------------------ 排列顺序
 
     /** 实现见 {@link WarehouseStore#ensureSorted}。 */
-    private void ensureSorted() {
+    void ensureSorted() {
         this.store.ensureSorted();
     }
 
@@ -573,8 +566,7 @@ public final class VoidWarehouseData extends SavedData {
      */
     public List<ExchangeOffer> exchangeOffers() {
         if (this.planner.revalidate()) {
-            this.unifiedOrder = null;
-            this.amountOrder = null;
+            this.displayOrder.invalidate();
         }
         return this.planner.offers();
     }
@@ -717,120 +709,31 @@ public final class VoidWarehouseData extends SavedData {
         return serverTick;
     }
 
-    // ------------------------------------------------------------------ 统一展示序
+    // ------------------------------------------------------------------ 统一展示序（委托）
 
-    /**
-     * 仓库页的展示序：<b>只有真实库存格</b>，按创造模式物品栏顺序排好。
-     *
-     * <p>值 = {@link WarehouseStore#entries()} 的下标（也就是恒等序列 {@code 0..n-1}）。
-     * 用一个 {@code int[]} 而不是对象数组，是因为界面每渲染一帧就要问 45 次
-     * 「这一格是谁」，走基本类型数组没有装箱开销。</p>
-     *
-     * <p>🔴 <b>「可兑 / 可合成」条目已经从这里搬走了</b>（2026-11-17）。它以前和真实格
-     * 归并成一条序列混排，两个后果都不好受：① 合成入口被仓库存量绑住 ——
-     * 仓库里只要有 1 个，那件东西的合成条目就整体消失；② 混排让页码变多、
-     * 也让玩家分不清「这是我存的，还是我能做的」。现在它们统一由底栏的
-     * 「合成台」按钮进 {@link #exchangeOffers()} 那一页看，本方法只负责库存。
-     *
-     * <p><b>为什么还留着一个恒等映射</b>：{@code entries} 本身已经是创造栏顺序，
-     * 这个数组存在的意义只是「给界面一个<b>不可变、可做引用比较</b>的序列快照」——
-     * 仓库一变它就整体重建，{@link VoidWarehousePageContainer} 拿引用一比就知道
-     * 该不该重算自己的过滤视图，不需要自己的失效时钟。
-     * 哪天真的要做「按某种方式归并（比如把可兑条目插回去）」的视图，改的就只有这里。</p>
-     */
-    private int[] unifiedOrder() {
-        this.ensureSorted();
-        if (this.unifiedOrder != null) {
-            return this.unifiedOrder;
-        }
-        int real = this.store.entries().size();
-        int[] order = new int[real];
-        for (int i = 0; i < real; i++) {
-            order[i] = i;
-        }
-        this.unifiedOrder = order;
-        return order;
-    }
-
-    /**
-     * 仓库页一共要画几格 = 真实库存格数（分页按这个数算）。
-     *
-     * <p>「可兑 / 可合成」条目<b>不算在这里</b>：它们在合成页，页数按
-     * {@link #exchangeOfferCount()} 另算一份。两个界面各存一个页码，理由见
-     * {@link VoidWarehouseViews.View#craftPage()}。</p>
-     */
+    /** 仓库页一共要画几格 = 真实库存格数。实现见 {@link WarehouseDisplayOrder#count}。 */
     public int displayCount() {
-        return this.unifiedOrder().length;
+        return this.displayOrder.count();
     }
 
-    /**
-     * 当前统一展示序数组的<b>引用</b>（给 {@link VoidWarehousePageContainer} 的搜索过滤当失效基准）。
-     *
-     * <p>仓库任何变动都会让 {@code unifiedOrder} 整体重建（新数组），
-     * 所以调用方只需做一次引用比较就能察觉「底层变了，我那层过滤视图该重算了」——
-     * 不需要自己的失效时钟，也绝不泄漏可变状态（调用方只比对引用、不写入）。</p>
-     */
+    /** 当前展示序数组的<b>引用</b>（给搜索过滤当失效基准）。实现见 {@link WarehouseDisplayOrder#ref}。 */
     int[] unifiedOrderRef() {
-        return this.unifiedOrder();
+        return this.displayOrder.ref();
     }
 
-    /** 第 {@code displayIndex} 个展示格背后是什么（越界返回空） */
+    /** 第 {@code displayIndex} 个展示格背后是什么（越界返回空）。实现见 {@link WarehouseDisplayOrder#slotAt}。 */
     public DisplaySlot displaySlotAt(int displayIndex) {
-        int[] order = this.unifiedOrder();
-        if (displayIndex < 0 || displayIndex >= order.length) {
-            return DisplaySlot.empty();
-        }
-        int code = order[displayIndex];
-        if (code < 0 || code >= this.store.entries().size()) {
-            return DisplaySlot.empty();
-        }
-        return DisplaySlot.ofEntry(this.store.entries().get(code), code);
+        return this.displayOrder.slotAt(displayIndex);
     }
 
-    /** 展示序里一共有几个可兑条目（界面提示用） */
+    /** 展示序里一共有几个可兑条目（界面提示用）。留在这里：它数的是可兑表，不是展示序。 */
     public int exchangeOfferCount() {
         return this.exchangeOffers().size();
     }
 
-    /**
-     * 「按数量从大到小」的<b>展示</b>顺序：视图下标 → 展示序号。
-     *
-     * <p>排序键是库存数量。数量相同的格<b>保持创造栏顺序</b>（用展示序号当第二关键字），
-     * 所以不会互相抖动。</p>
-     *
-     * <p>🔴 <b>这个序只该用来「摆好一格」</b>，绝不能当成「这一格现在是谁」的实时答案：
-     * 它的键（数量）会随着玩家每一次取出而变化，点一下就可能整页换人。界面侧的
-     * {@link VoidWarehousePageContainer} 因此把顺序<b>钉住</b>，只在玩家停手 2 秒后才跟它。</p>
-     *
-     * <p><b>只影响显示</b>：{@link WarehouseStore#entries()} 本身一个字都不动。</p>
-     */
+    /** 「按数量从大到小」的展示顺序（只该用来摆好一格）。实现见 {@link WarehouseDisplayOrder#byAmount}。 */
     int[] displayAmountOrder() {
-        int[] base = this.unifiedOrder();
-        if (this.amountOrder != null && this.amountOrder.length == base.length) {
-            return this.amountOrder;
-        }
-        int size = base.length;
-        Integer[] boxed = new Integer[size];
-        for (int i = 0; i < size; i++) {
-            boxed[i] = i;
-        }
-        Arrays.sort(boxed, (a, b) -> {
-            int byAmount = this.amountAtDisplay(b).compareTo(this.amountAtDisplay(a));
-            // 数量相同 → 用展示序号当第二关键字，也就是「保持创造栏顺序」
-            return byAmount != 0 ? byAmount : Integer.compare(a, b);
-        });
-        int[] order = new int[size];
-        for (int i = 0; i < size; i++) {
-            order[i] = boxed[i];
-        }
-        this.amountOrder = order;
-        return order;
-    }
-
-    /** 某个展示格现在有多少个（{@link #displaySlotAt} 只给真实格，所以这里也就只剩这一种情况） */
-    private BigInteger amountAtDisplay(int displayIndex) {
-        DisplaySlot slot = this.displaySlotAt(displayIndex);
-        return slot.entry() == null ? BigInteger.ZERO : slot.entry().amount();
+        return this.displayOrder.byAmount();
     }
 
     /**
@@ -877,7 +780,7 @@ public final class VoidWarehouseData extends SavedData {
     /**
      * 「可兑 / 可合成」这一格长什么样。实现见 {@link WarehouseDisplay}。
      *
-     * <p>门面只做转发：本类的 {@code unifiedOrder} 那套要同时看库存与可兑表（界面态），
+     * <p>门面只做转发：展示序（{@link WarehouseDisplayOrder}）要同时看库存与可兑表（界面态），
      * 而渲染是纯函数 —— 两者职责不同，代码也不该写在一起。</p>
      */
     public static ItemStack buildExchangeDisplay(ExchangeOffer offer, boolean boxMode, boolean en) {
@@ -971,7 +874,7 @@ public final class VoidWarehouseData extends SavedData {
 
     /** 基础顺序变了：与可兑条目归并出来的统一展示序作废。 */
     void dropUnifiedOrder() {
-        this.unifiedOrder = null;
+        this.displayOrder.invalidateUnified();
     }
 
     /** 顺序重排之后存档内容变了（条目没变，但文件里的排列会更新），要标脏。 */
@@ -1010,8 +913,7 @@ public final class VoidWarehouseData extends SavedData {
      */
     void onRecipeBookChanged() {
         this.planner.invalidateOffers();
-        this.unifiedOrder = null;
-        this.amountOrder = null;
+        this.displayOrder.invalidate();
         this.setDirty();
     }
 
@@ -1022,7 +924,7 @@ public final class VoidWarehouseData extends SavedData {
 
     void markChanged() {
         this.store.invalidateStats();
-        this.amountOrder = null;
+        this.displayOrder.invalidateAmount();
         // 库存一动，「能兑出什么、能兑多少」就全变了。
         //
         // offers 只标脏、**不置空**：置空会让「同一 tick 内的下一次读」立刻重算一次，
@@ -1030,11 +932,11 @@ public final class VoidWarehouseData extends SavedData {
         // 就是 20 次重算 ≈ 30 ms（实测占掉 61% 的 tick 预算）。重算按 tick 合并，
         // 见 ExchangePlanner#offers()。
         //
-        // unifiedOrder 必须**立刻**作废：它存的是 entries 的下标，取空一格就会让后面
+        // 展示序必须**立刻**作废：它存的是 entries 的下标，取空一格就会让后面
         // 全部前移，留着旧数组轻则显示错格、重则数组越界。它重建只要一次 O(n) 归并
         // （几十微秒），不是瓶颈，这里不许偷懒。
         this.planner.markStale();
-        this.unifiedOrder = null;
+        this.displayOrder.invalidateUnified();
         this.setDirty();
     }
 

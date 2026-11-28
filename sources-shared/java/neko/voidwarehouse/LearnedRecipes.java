@@ -64,7 +64,7 @@ public final class LearnedRecipes {
     Map<String, List<VoidWarehouseRecipes.Recipe>> recipesByOutput = Map.of();
 
     /**
-     * 配方本被改过几次。数字一变，{@code offers} 与 {@link #unifiedOrder} 就整体作废。
+     * 配方本被改过几次。数字一变，{@code offers} 与 {@link WarehouseDisplayOrder} 里的展示序就整体作废。
      *
      * <p>为什么不复用 {@link #markChanged()}：那条路会连带 {@code setDirty()} 与统计缓存，
      * 语义是「库存变了」；配方本变了但库存没变，用同一个开关会让「学一条配方」看起来

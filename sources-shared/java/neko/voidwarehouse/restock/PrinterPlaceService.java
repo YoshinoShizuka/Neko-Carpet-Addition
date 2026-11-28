@@ -2,6 +2,7 @@ package neko.voidwarehouse.restock;
 
 import neko.voidwarehouse.VoidWarehouse;
 import neko.voidwarehouse.VoidWarehouseData;
+import neko.voidwarehouse.Withdrawal;
 import neko.voidwarehouse.VoidWarehouseSettings;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.minecraft.core.BlockPos;
@@ -164,7 +165,7 @@ public final class PrinterPlaceService {
                     return PlaceOutcome.of(PrinterPlaceResultPayload.BAD_REQUEST);
                 }
             }
-            VoidWarehouseData.Withdrawal withdrawal = VoidWarehouse.data(server).withdraw(sample, BigInteger.ONE);
+            Withdrawal withdrawal = VoidWarehouse.data(server).withdraw(sample, BigInteger.ONE);
             if (withdrawal.isEmpty()) {
                 continue;
             }
@@ -187,7 +188,7 @@ public final class PrinterPlaceService {
      */
     private static int placeReserved(ServerPlayer player, ServerLevel level, BlockItem item,
                                      PrinterPlacePayload payload, PrinterPlaceStatePayload structured,
-                                     VoidWarehouseData.Withdrawal withdrawal, int[] consumedOut) {
+                                     Withdrawal withdrawal, int[] consumedOut) {
         // Withdrawal owns its original count for rollback, including exchange/crafting change.
         ItemStack temporary = withdrawal.stack().copy();
         int selected = player.getInventory().getSelectedSlot();

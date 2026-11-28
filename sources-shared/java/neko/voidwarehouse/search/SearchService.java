@@ -3,6 +3,7 @@ package neko.voidwarehouse.search;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.Item;
+import neko.voidwarehouse.DisplaySlot;
 import neko.voidwarehouse.ExchangeOffer;
 import neko.voidwarehouse.VoidWarehouseData;
 
@@ -49,7 +50,7 @@ public final class SearchService {
         int count = data.displayCount();
         Set<String> ids = new LinkedHashSet<>(count * 2);
         for (int i = 0; i < count; i++) {
-            VoidWarehouseData.DisplaySlot slot = data.displaySlotAt(i);
+            DisplaySlot slot = data.displaySlotAt(i);
             var template = slot.entry() != null ? slot.entry().template() : null;
             if (template == null || template.isEmpty()) {
                 continue;

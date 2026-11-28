@@ -162,7 +162,7 @@ public final class VoidWarehouseExtractor {
             // 走统一的「取出」入口：成品有货就直接扣成品，成品一件都没有且规则允许时
             // 改用 9 合 1 兑换（例如分类物是铁块、仓库里只剩铁粒）。
             // 兑换的账由 withdraw 内部一次性提交，这里的 setItem 一定能成功，所以不需要回滚路径。
-            VoidWarehouseData.Withdrawal withdrawal =
+            Withdrawal withdrawal =
                     data.withdraw(sample, BigInteger.valueOf(room));
             if (withdrawal.isEmpty()) {
                 continue;
@@ -283,13 +283,13 @@ public final class VoidWarehouseExtractor {
      *   <li><b>{@link #pull} 一个字不用改</b>：格子恒为 1/1，{@code room} 天然是 0；</li>
      *   <li><b>速率</b>：每 tick 1 个 = 20 个/秒，是原版漏斗（2.5 个/秒）的 8 倍；
      *       这也是「一次只能搬一件」的物品在物理上的上限；</li>
-     *   <li><b>不丢不复制</b>：下游不收就整笔撤回仓库（{@link VoidWarehouseData.Withdrawal#returnUnplaced}），
+     *   <li><b>不丢不复制</b>：下游不收就整笔撤回仓库（{@link Withdrawal#returnUnplaced}），
      *       取货走 {@link VoidWarehouseData#withdraw}，仓库扣多少下游就收多少。</li>
      * </ul>
      *
      * <h2>为什么给 {@code addItem} 的是副本</h2>
      * <p>{@code addItem} 会<b>就地 shrink</b> 传进去的那个堆叠。而
-     * {@link VoidWarehouseData.Withdrawal#returnUnplaced} 是拿它自己保存的那个堆叠的
+     * {@link Withdrawal#returnUnplaced} 是拿它自己保存的那个堆叠的
      * <b>当前数量</b>去算「该退多少」的 —— 直接喂原件，撤销量会算成 0，下游一拒收就丢东西。
      * 所以这里先 {@code copy()} 一份给 {@code addItem}，撤销时仍以「原本要送几个」为准。</p>
      *
@@ -300,7 +300,7 @@ public final class VoidWarehouseExtractor {
                                          Direction side, ItemStack sample) {
         VoidWarehouseData data = VoidWarehouse.data(level.getServer());
         // 取 1 个：不可堆叠物一次也只能搬 1 个，多取没有意义
-        VoidWarehouseData.Withdrawal withdrawal = data.withdraw(sample, BigInteger.ONE);
+        Withdrawal withdrawal = data.withdraw(sample, BigInteger.ONE);
         if (withdrawal.isEmpty()) {
             // 仓库这件没货了（或者换不出来）→ 什么都不做，标本原样留着
             return false;

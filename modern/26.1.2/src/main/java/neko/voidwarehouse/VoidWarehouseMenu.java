@@ -416,7 +416,7 @@ public class VoidWarehouseMenu extends ChestMenu {
         this.pageContainer.noteInteraction();
         // 「这一格是谁」只解析这一次，后面渲染 / 取出 / 存入全都用这一个值 ——
         // 数量排序、以及条目会随库存出现 / 消失，都会让两次解析给出不同结果。
-        VoidWarehouseData.DisplaySlot target = this.slotAt(slotId);
+        DisplaySlot target = this.slotAt(slotId);
         if (target.isEmpty()) {
             // 空格子（屏障占位符）：任何输入都无响应，纯占位。
             // 🔴 但「无响应」不等于「什么都不用做」：客户端是纯原版大箱子，它不认识
@@ -606,7 +606,7 @@ public class VoidWarehouseMenu extends ChestMenu {
         }
         this.pageContainer.noteInteraction();
         // ② 这一格现在到底是什么，只解析一次（数量排序 / 条目都会让它随时间变）
-        VoidWarehouseData.DisplaySlot target = this.slotAt(slotId);
+        DisplaySlot target = this.slotAt(slotId);
         if (target.isEmpty()) {
             return;
         }
@@ -722,7 +722,7 @@ public class VoidWarehouseMenu extends ChestMenu {
      * 潜影盒的 {@code maxStackSize} 恒为 1，放进背包这件事天然只有「整个放进去」和
      * 「一个都没放进去」两种结果，所以「放完不为空」就等于「一点都没放进去」。</p>
      */
-    private void withdrawShulkerBox(VoidWarehouseData.DisplaySlot target, Player player) {
+    private void withdrawShulkerBox(DisplaySlot target, Player player) {
         this.withdrawShulkerBox(target, player, false);
     }
 
@@ -731,7 +731,7 @@ public class VoidWarehouseMenu extends ChestMenu {
      *                   不许拿仓库现成的那几个抵数（口径见
      *                   {@link VoidWarehouseData#withdrawCrafted}）。盒材料与外盒的账不变。
      */
-    private void withdrawShulkerBox(VoidWarehouseData.DisplaySlot target, Player player,
+    private void withdrawShulkerBox(DisplaySlot target, Player player,
                                     boolean forceCraft) {
         if (target.isEmpty()) {
             return;
@@ -874,7 +874,7 @@ public class VoidWarehouseMenu extends ChestMenu {
      * <b>「可兑」虚拟条目不支持存入</b>：它背后根本没有一格，把东西「存进去」
      * 没有任何现实含义（真要存就直接存那件物品本身，物品列表里自然会多出它的一格）。</p>
      */
-    private void withdrawOrStore(VoidWarehouseData.DisplaySlot target, Player player) {
+    private void withdrawOrStore(DisplaySlot target, Player player) {
         if (target.isEmpty()) {
             return;
         }
@@ -894,7 +894,7 @@ public class VoidWarehouseMenu extends ChestMenu {
      * <p>只有它才谈得上「强制合成」；9 合 1 条目背后没有配方，只能按兑换走。
      * 仓库页的条目 {@code offer() == null}，恒为 {@code false}。</p>
      */
-    private static boolean isCraftOffer(VoidWarehouseData.DisplaySlot target) {
+    private static boolean isCraftOffer(DisplaySlot target) {
         return target != null && target.offer() != null && target.offer().craft();
     }
 
@@ -908,7 +908,7 @@ public class VoidWarehouseMenu extends ChestMenu {
      *
      * @param wanted 想要几个（{@code <= 0} 时按「该物品一组」算）
      */
-    private void withdrawFrom(VoidWarehouseData.DisplaySlot target, int wanted, Player player) {
+    private void withdrawFrom(DisplaySlot target, int wanted, Player player) {
         this.withdrawFrom(target, wanted, player, false);
     }
 
@@ -918,14 +918,14 @@ public class VoidWarehouseMenu extends ChestMenu {
      *                   语义是「替我合成」，不是「从仓库拿现货」—— 见
      *                   {@link VoidWarehouseData#withdrawCrafted} 的说明。
      */
-    private void withdrawFrom(VoidWarehouseData.DisplaySlot target, int wanted, Player player,
+    private void withdrawFrom(DisplaySlot target, int wanted, Player player,
                               boolean forceCraft) {
         if (target.isEmpty() || player == null) {
             return;
         }
         ItemStack template = target.template();
         int ask = wanted > 0 ? wanted : Math.max(1, template.getMaxStackSize());
-        VoidWarehouseData.Withdrawal withdrawal = forceCraft
+        Withdrawal withdrawal = forceCraft
                 ? this.data.withdrawCrafted(template, BigInteger.valueOf(ask))
                 : this.data.withdraw(template, BigInteger.valueOf(ask));
         if (withdrawal.isEmpty()) {
@@ -970,13 +970,13 @@ public class VoidWarehouseMenu extends ChestMenu {
      * <p>整格最多交出去 {@value #MAX_DROP_PER_ACTION} 件：一次生成上千个掉落物实体
      * 会把客户端卡住，剩下的留在仓库，玩家再按一次即可。</p>
      */
-    private void dropFromWarehouse(VoidWarehouseData.DisplaySlot target, Player player, int button) {
+    private void dropFromWarehouse(DisplaySlot target, Player player, int button) {
         if (target == null || target.isEmpty() || player == null) {
             return;
         }
         // 只有真实库存格能丢。合成页的「可兑 / 可合成」条目背后没有现货，
         // 丢它等于凭空造物（与 CLONE 分支同一条拒绝理由）。
-        VoidWarehouseData.Entry entry = target.entry();
+        Entry entry = target.entry();
         if (entry == null) {
             return;
         }
@@ -1080,7 +1080,7 @@ public class VoidWarehouseMenu extends ChestMenu {
         }
 
         if (index < VoidWarehouseData.NAV_START) {
-            VoidWarehouseData.DisplaySlot target = this.slotAt(index);
+            DisplaySlot target = this.slotAt(index);
             if (target.isEmpty()) {
                 return ItemStack.EMPTY;
             }
@@ -1184,7 +1184,7 @@ public class VoidWarehouseMenu extends ChestMenu {
      * 避免「解析两次、中间顺序变了导致点到 A 却取走 B」，
      * 也避免「渲染时是可兑条目、点击时却按真实格处理」。</p>
      */
-    private VoidWarehouseData.DisplaySlot slotAt(int slotId) {
+    private DisplaySlot slotAt(int slotId) {
         return this.pageContainer.slotAt(slotId);
     }
 

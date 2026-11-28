@@ -16,6 +16,7 @@ import java.util.List;
 
 import neko.voidwarehouse.VoidWarehouse;
 import neko.voidwarehouse.VoidWarehouseData;
+import neko.voidwarehouse.Withdrawal;
 import neko.voidwarehouse.VoidWarehouseSettings;
 
 /**
@@ -111,7 +112,7 @@ public final class PrinterTakeService {
             ItemStack sample = new ItemStack(item);
             // 「有货就直接扣成品、成品一件都没有时（规则允许）改用 9 合 1 兑换」这条判断
             // 封装在 VoidWarehouseData#withdraw 里，这里不需要自己先查一遍库存。
-            VoidWarehouseData.Withdrawal withdrawal =
+            Withdrawal withdrawal =
                     data.withdraw(sample, BigInteger.valueOf(Integer.MAX_VALUE));
             if (withdrawal.isEmpty()) {
                 // 这件既没货、也兑不出来 → 换下一个候选，不算失败
@@ -167,7 +168,7 @@ public final class PrinterTakeService {
     /**
      * 真的取并且真的放；放不下就把扣掉的还回去。
      *
-     * <p>撤销走 {@link VoidWarehouseData.Withdrawal#returnUnplaced(int)} ——
+     * <p>撤销走 {@link Withdrawal#returnUnplaced(int)} ——
      * 它同时覆盖两条路：直接扣成品那条「原样退回同一种物品」，
      * 以及 9 合 1 兑换那条「整笔账反向执行、再按实际用掉的量重做」。</p>
      *
@@ -175,7 +176,7 @@ public final class PrinterTakeService {
      * @param withdrawal 已经扣好账的取货结果（还没放进背包）
      */
     private static TakeOutcome giveOrRollback(VoidWarehouseData data, ServerPlayer player,
-                                              ItemStack sample, VoidWarehouseData.Withdrawal withdrawal) {
+                                              ItemStack sample, Withdrawal withdrawal) {
         ItemStack taken = withdrawal.stack();
         Inventory inventory = player.getInventory();
         int remaining = tryGive(inventory, taken);

@@ -39,7 +39,7 @@ import java.util.Set;
  * 「物品身份」，与数量和存取历史都无关。</p>
  *
  * <p>所以这一页现在是<b>钉住</b>的：{@link #pin} 记住「这一格是谁」（真实格记
- * {@link VoidWarehouseData.Entry} 本身，合成页记 itemId），顺序只在四个时机重建 ——
+ * {@link Entry} 本身，合成页记 itemId），顺序只在四个时机重建 ——
  * 打开界面、翻页、切排序 / 搜索、以及<b>停手满 {@link #IDLE_TICKS} tick</b> 之后。
  * 动手期间一格都不挪；格子被取空了就留一个<b>空洞</b>（不左移），
  * 等下一次重排再补上。点一个已经空掉的格子是<b>空操作</b> ——
@@ -120,7 +120,7 @@ final class VoidWarehousePageContainer implements Container {
      *
      * <p>本容器是<b>每个菜单一份</b>（= 每个看界面的玩家一份），所以「这份视图该发哪种语言的
      * tooltip」在这里定死一次就够了。共享的 {@link VoidWarehouseData} 里的 tooltip 缓存按语言
-     * 各存一份（见 {@code VoidWarehouseData.Entry#display(boolean)}）。</p>
+     * 各存一份（见 {@code Entry#display(boolean)}）。</p>
      */
     private final boolean en;
 
@@ -157,7 +157,7 @@ final class VoidWarehousePageContainer implements Container {
     // ------------------------------------------------------------------ 位置钉住
 
     /**
-     * 本页 45 个位置各是谁：{@link VoidWarehouseData.Entry}（仓库页）/
+     * 本页 45 个位置各是谁：{@link Entry}（仓库页）/
      * {@link String} 形式的 itemId（合成页）/ {@code null}（该位置本来就没东西）。
      *
      * <p>它是<b>会话级</b>的：不进存档、不跨菜单，玩家关掉界面就丢掉。</p>
@@ -352,7 +352,7 @@ final class VoidWarehousePageContainer implements Container {
             List<ExchangeOffer> offers = this.data.exchangeOffers();
             template = index >= 0 && index < offers.size() ? offers.get(index).template() : null;
         } else {
-            VoidWarehouseData.DisplaySlot slot = this.data.displaySlotAt(index);
+            DisplaySlot slot = this.data.displaySlotAt(index);
             template = slot.entry() != null ? slot.entry().template() : null;
         }
         return template != null && !template.isEmpty()
@@ -456,7 +456,7 @@ final class VoidWarehousePageContainer implements Container {
     }
 
     /** 仓库页：内容序号 → 库存格（越界 / 空位返回 null） */
-    private VoidWarehouseData.Entry entryAt(int contentIndex) {
+    private Entry entryAt(int contentIndex) {
         return this.data.displaySlotAt(contentIndex).entry();
     }
 
@@ -490,22 +490,22 @@ final class VoidWarehousePageContainer implements Container {
      * 全都先问这里一次、把结果存进局部变量，绝不允许「先解析一次渲染、再解析一次扣账」——
      * 数量排序与「条目会随库存出现 / 消失」都会让两次解析给出不同结果。</p>
      */
-    VoidWarehouseData.DisplaySlot slotAt(int slot) {
+    DisplaySlot slotAt(int slot) {
         if (slot < 0 || slot >= VoidWarehouseData.PAGE_SIZE) {
-            return VoidWarehouseData.DisplaySlot.empty();
+            return DisplaySlot.empty();
         }
         this.ensurePin();
         Object ref = this.pin[slot];
         if (ref == null) {
-            return VoidWarehouseData.DisplaySlot.empty();
+            return DisplaySlot.empty();
         }
-        if (ref instanceof VoidWarehouseData.Entry entry) {
+        if (ref instanceof Entry entry) {
             // 钉住之后才被取空：留空洞，绝不让后面那件东西顶上来
             return entry.amount().signum() <= 0
-                    ? VoidWarehouseData.DisplaySlot.empty()
-                    : VoidWarehouseData.DisplaySlot.ofEntry(entry, -1);
+                    ? DisplaySlot.empty()
+                    : DisplaySlot.ofEntry(entry, -1);
         }
-        return VoidWarehouseData.DisplaySlot.ofOffer(this.offerById((String) ref));
+        return DisplaySlot.ofOffer(this.offerById((String) ref));
     }
 
     // ------------------------------------------------------------------ Container
@@ -538,7 +538,7 @@ final class VoidWarehousePageContainer implements Container {
                     this.craftScreen(),
                     this.en);
         }
-        VoidWarehouseData.DisplaySlot target = this.slotAt(slot);
+        DisplaySlot target = this.slotAt(slot);
         if (target.isEmpty()) {
             return this.en ? PLACEHOLDER_EN : PLACEHOLDER_ZH;
         }
@@ -573,7 +573,7 @@ final class VoidWarehousePageContainer implements Container {
         if (slot < 0 || slot >= VoidWarehouseData.NAV_START) {
             return ItemStack.EMPTY;
         }
-        VoidWarehouseData.DisplaySlot target = this.slotAt(slot);
+        DisplaySlot target = this.slotAt(slot);
         if (target.isEmpty()) {
             return ItemStack.EMPTY;
         }
@@ -594,11 +594,11 @@ final class VoidWarehousePageContainer implements Container {
      * 钉住的那一页记的是 {@code Entry} 本身，仓库的下标随时会变。</p>
      */
     private ItemStack takeDisplayed(int slot, int amount) {
-        VoidWarehouseData.DisplaySlot target = this.slotAt(slot);
+        DisplaySlot target = this.slotAt(slot);
         if (target.entry() == null) {
             return ItemStack.EMPTY;
         }
-        VoidWarehouseData.Entry entry = target.entry();
+        Entry entry = target.entry();
         // 必须在 take 之前记住样板：整格取空时那一格会被移除
         ItemStack template = entry.template();
         int actual = this.data.takeEntry(entry, amount);

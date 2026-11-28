@@ -1,12 +1,18 @@
-# 行尾约定
+# ===== 共享资源的行尾必须钉死 =====
+# resources-shared/ 里的文件会被 processResources **原样**打进 jar（只有 expand 的变量替换），
+# 所以它们的行尾直接决定产物字节。实测过：同一份提交，CRLF 检出比 LF 检出每个文件多
+# 「行数」个字节 —— 那会让「产物可复现」这件事失效。
 #
-# `gradlew` 是 shell 脚本，必须是 LF：一旦被转成 CRLF，Linux（含 GitHub Actions 的
-# ubuntu runner）上执行会直接 `cannot execute: required file not found`（exit 127）。
-# Windows 的 .bat 反过来保留 CRLF。
-gradlew      text eol=lf
-*.sh         text eol=lf
-gradlew.bat  text eol=crlf
+# 这里只钉共享资源，不动其它文件：版本层源码的行尾是既有历史包袱（26.3 是 CRLF/LF 混合、
+# 其它四版混了 CRCRLF），整体 renormalize 会产生几千行噪声，要单独评估。
+resources-shared/** text eol=lf
 
-# 二进制：不要做任何行尾转换
-*.jar        binary
-*.png        binary
+# PNG 必须显式标成二进制。上面的 `text eol=lf` 是通配的，Git 会把 icon.png 当文本做
+# clean filter，把里面 548 处 \r\n 折成 \n —— 磁盘上看着没变，git hash-object 出来
+# 却是另一个 blob（实测 fba2492 → 6f57eab）。提交即损坏图标。
+*.png binary
+
+# LICENSE 被 Loom 原样打进 jar（重命名成 LICENSE_<archivesBaseName>），行尾同样决定产物字节。
+# 仓库里的 blob 是 LF，但本地 core.autocrlf=true 会把它检成 CRLF，于是「纯净 checkout 构建」
+# 与「长期工作树构建」的 jar 差 21 字节。钉死它，两边一致。
+/LICENSE text eol=lf

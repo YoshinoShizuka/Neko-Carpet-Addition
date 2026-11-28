@@ -85,9 +85,20 @@ tasks.withType(JavaCompile).configureEach {
 
 processResources {
     inputs.property 'version', project.version
+    // 下面三个也是模板变量：fabric.mod.json / *.mixins.json 只存一份（resources-shared/），
+    // 各版本靠 expand 注入自己的版本串（见 gradle.properties 的同名键）。
+    inputs.property 'minecraft_version', project.minecraft_version
+    inputs.property 'carpet_version_range', project.carpet_version_range
+    inputs.property 'mixin_compatibility_level', project.mixin_compatibility_level
 
     filesMatching('fabric.mod.json') {
-        expand 'version': project.version
+        expand version             : project.version,
+               minecraft_version   : project.minecraft_version,
+               carpet_version_range: project.carpet_version_range
+    }
+    // mixin 配置里唯一随版本变的是 compatibilityLevel（26.x = JAVA_25，1.21.11 = JAVA_21）。
+    filesMatching('*.mixins.json') {
+        expand mixin_compatibility_level: project.mixin_compatibility_level
     }
 }
 

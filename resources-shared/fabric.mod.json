@@ -25,8 +25,8 @@
 
   "depends": {
     "fabricloader": ">=0.16.0",
-    "minecraft": ">=1.21.11",
-    "carpet": "*",
+    "minecraft": ">=${minecraft_version}",
+    "carpet": "${carpet_version_range}",
     "fabric-api": "*"
   }
 }

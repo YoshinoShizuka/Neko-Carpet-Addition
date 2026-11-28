@@ -33,6 +33,13 @@ dependencies {
     compileOnly 'maven.modrinth:carpet:yt9oDFOj'
     // Gson（TranslationLoader 用）。MC 运行时自带，但 common 独立编译需要它。
     compileOnly 'com.google.code.gson:gson:2.10.1'
+
+    // ===== 单测（S1-2）=====
+    // common 里放的是「不引用任何 Minecraft 类型」的纯逻辑，所以它能离开游戏跑测试 ——
+    // 这是整棵树里唯一一处能在毫秒级验证算法的地方。测试代码不进产物，也不被各版本看见。
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    // Gradle 9 起不再自动挂 launcher，必须显式声明，否则 :common:test 报 "no tests found"。
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
 }
 
 java {
@@ -42,4 +49,14 @@ java {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+}
+
+// 单测跑在 JUnit Platform 上（见上面的 testImplementation）。只跑 :common:test，
+// 版本层不接这套 —— 它们需要 MC 运行时，归 runServer 自检管。
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+    testLogging {
+        events 'failed'
+        exceptionFormat = 'full'
+    }
 }

@@ -69,6 +69,13 @@ loom {
 // 改文案 / 换图标现在只需要改一处，不会再出现「五个版本里改了一个」。
 sourceSets {
     main {
+        java {
+            // 五个版本逐字节相同的源码只存一份（sources-shared/java/）。
+            // 这里**不是** common：common 的编译 classpath 上没有 Minecraft，放不进去；
+            // 而共享源码目录会被每个版本用**自己的** MC classpath 编译，所以 mixin / 注册器
+            // 这类含 MC 类型的代码也能共享。逐版本有差异的文件仍留在各自的 src/main/java。
+            srcDir rootProject.file('sources-shared/java')
+        }
         resources {
             srcDir rootProject.file('resources-shared')
         }

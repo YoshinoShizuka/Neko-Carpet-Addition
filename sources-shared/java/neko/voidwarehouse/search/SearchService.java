@@ -3,6 +3,7 @@ package neko.voidwarehouse.search;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.Item;
+import neko.voidwarehouse.ExchangeOffer;
 import neko.voidwarehouse.VoidWarehouseData;
 
 import java.util.ArrayList;
@@ -57,7 +58,7 @@ public final class SearchService {
         }
         // 合成页（第二张）的条目：9 合 1「可兑」与配方「可合成」。
         // 少了这一段，搜索就只认库存 —— 详见方法注释。
-        for (VoidWarehouseData.ExchangeOffer offer : data.exchangeOffers()) {
+        for (ExchangeOffer offer : data.exchangeOffers()) {
             var template = offer.template();
             if (template == null || template.isEmpty()) {
                 continue;

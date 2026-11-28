@@ -184,7 +184,7 @@ final class VoidWarehousePageContainer implements Container {
     private boolean craftOrderSort;
 
     /** 合成页的 itemId → 条目索引（跟着清单引用失效，避免每格线性扫七百条） */
-    private Map<String, VoidWarehouseData.ExchangeOffer> offerIndex;
+    private Map<String, ExchangeOffer> offerIndex;
     private Object offerIndexBase;
 
     VoidWarehousePageContainer(VoidWarehouseData data, VoidWarehouseViews.View view, boolean english) {
@@ -319,7 +319,7 @@ final class VoidWarehousePageContainer implements Container {
      * （导航行、翻页、钉住重建），不缓存就是每帧排 746 条。</p>
      */
     private int[] craftOrder() {
-        List<VoidWarehouseData.ExchangeOffer> offers = this.data.exchangeOffers();
+        List<ExchangeOffer> offers = this.data.exchangeOffers();
         if (this.craftOrder != null && this.craftOrderBase == offers
                 && this.craftOrderSort == this.view.amountSort()) {
             return this.craftOrder;
@@ -349,7 +349,7 @@ final class VoidWarehousePageContainer implements Container {
     private boolean matchesFilterAt(boolean craft, int index) {
         ItemStack template;
         if (craft) {
-            List<VoidWarehouseData.ExchangeOffer> offers = this.data.exchangeOffers();
+            List<ExchangeOffer> offers = this.data.exchangeOffers();
             template = index >= 0 && index < offers.size() ? offers.get(index).template() : null;
         } else {
             VoidWarehouseData.DisplaySlot slot = this.data.displaySlotAt(index);
@@ -462,19 +462,19 @@ final class VoidWarehousePageContainer implements Container {
 
     /** 合成页：内容序号 → itemId（越界返回 null） */
     private String offerIdAt(int contentIndex) {
-        List<VoidWarehouseData.ExchangeOffer> offers = this.data.exchangeOffers();
+        List<ExchangeOffer> offers = this.data.exchangeOffers();
         return contentIndex >= 0 && contentIndex < offers.size() ? offers.get(contentIndex).itemId() : null;
     }
 
     /** 合成页：itemId → 当前那一份条目（数量 / 成本跟着实时刷新，位置仍是钉住的） */
-    private VoidWarehouseData.ExchangeOffer offerById(String itemId) {
+    private ExchangeOffer offerById(String itemId) {
         if (itemId == null) {
             return null;
         }
-        List<VoidWarehouseData.ExchangeOffer> offers = this.data.exchangeOffers();
+        List<ExchangeOffer> offers = this.data.exchangeOffers();
         if (this.offerIndex == null || this.offerIndexBase != offers) {
-            Map<String, VoidWarehouseData.ExchangeOffer> built = new HashMap<>(offers.size() * 2);
-            for (VoidWarehouseData.ExchangeOffer offer : offers) {
+            Map<String, ExchangeOffer> built = new HashMap<>(offers.size() * 2);
+            for (ExchangeOffer offer : offers) {
                 built.put(offer.itemId(), offer);
             }
             this.offerIndex = built;

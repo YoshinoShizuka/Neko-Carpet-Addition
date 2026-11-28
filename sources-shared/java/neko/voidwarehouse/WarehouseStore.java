@@ -36,7 +36,7 @@ import net.minecraft.world.item.Items;
 public final class WarehouseStore {
 
     /** 谁在用这份库存：作废缓存时要回调它（本类不自己决定清哪些缓存）。 */
-    private final VoidWarehouseData data;
+    private final VoidWarehouseData data;
 
     /** 唯一数据源：界面、序列化、数量统计全都读这一份清单（<b>永远</b>按 {@link VoidWarehouseSort} 的顺序排好） */
     private final List<Entry> entries = new ArrayList<>();

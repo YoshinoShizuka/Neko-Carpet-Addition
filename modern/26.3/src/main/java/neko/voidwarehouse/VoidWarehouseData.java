@@ -54,7 +54,7 @@ import java.util.Optional;
  * 复制出来的<b>另一个实例</b>，给它加 lore 永远不会污染仓库里的真品。</p>
  *
  * <h2>排列顺序：只取决于物品本身，与存取历史无关</h2>
- * <p>{@link #entries} <b>永远</b>按 {@link VoidWarehouseSort} 的顺序键（<b>创造模式物品栏顺序</b>）排好。
+ * <p>{@link WarehouseStore#entries()} <b>永远</b>按 {@link VoidWarehouseSort} 的顺序键（<b>创造模式物品栏顺序</b>）排好。
  * 「谁先存进来谁在前」这套插入顺序已经被彻底废弃 —— 它会让同一件东西
  * <b>取空之后再存回来就掉到队尾</b>（铁砧本来在最前面，取空再存一次就跑到最后）。</p>
  * <p>排序是<b>惰性</b>的：写操作只把新格子追加到末尾并让顺序失效，读操作前
@@ -62,7 +62,7 @@ import java.util.Optional;
  *
  * <h2>两种视图顺序</h2>
  * <ul>
- *   <li><b>默认</b>：就是 {@link #entries} 本身的顺序（创造栏顺序）；</li>
+ *   <li><b>默认</b>：就是 {@link WarehouseStore#entries()} 本身的顺序（创造栏顺序）；</li>
  *   <li><b>数量排序</b>（界面里第 6 行槽位 51 的开关）：{@link #amountOrder()} 给出一份
  *       「数量从大到小」的视图映射（数量相同仍按创造栏顺序，不会同数量的物品互相抖动）。
  *       它<b>只改显示</b>，仓库本体的顺序一个字都不动。</li>
@@ -72,7 +72,7 @@ import java.util.Optional;
  * <p>一次入库要回答「仓库里有没有这种物品」，而仓库最多能装下整个物品注册表
  * （26.3 是一千多种），每次线性扫描一遍的话：<b>一个漏斗每 tick 最多 5 次查找</b>，
  * 上千个漏斗同时灌料就是每 tick 几百万次比较，TPS 会被直接压垮。</p>
- * <p>所以这里额外维护一份 {@link #index}（{@code 物品 → 装它的那些格}，增量维护，
+ * <p>所以这里额外维护一份 {@code index}（{@code 物品 → 装它的那些格}，增量维护，
  * 只在新增 / 删除格子的那一次动它），把查找从 {@code O(格数)} 降到
  * <b>哈希一次 + 桶内通常只有 1 个元素的比较</b>。桶里之所以可能不止一个，
  * 是因为老存档里可能留下「同一种物品但带数据组件」的条目（现在的筛选规则已经不让它们进来了），
@@ -156,8 +156,6 @@ public final class VoidWarehouseData extends SavedData {
 
     // ------------------------------------------------------------------ 状态
 
-    /** 唯一数据源：界面、序列化、数量统计全都读这一份清单（<b>永远</b>按 {@link VoidWarehouseSort} 的顺序排好） */
-    private final List<Entry> entries = new ArrayList<>();
 
     /**
      * 从存档里读不出来的那些条目的<b>原始 NBT</b>。
@@ -182,7 +180,7 @@ public final class VoidWarehouseData extends SavedData {
     /**
      * 「这一份是不是空壳」—— <b>在构造函数里一次性定下来，之后永不改变</b>。
      *
-     * <p>必须这么做：判据里有一半是「此刻 {@link #entries} 是不是空的」，而
+     * <p>必须这么做：判据里有一半是「此刻 {@link WarehouseStore#entries()} 是不是空的」，而
      * <b>仓库随时会被玩家取空</b>。若等到用的时候才判定，玩家把仓库搬空的那一刻
      * 就会被误判成「读到空壳」，每次访问都抛异常、仓库彻底不可用
      * （实测踩过：载入 2 条 → 清空 → 闸门误报）。「载入成不成」是<b>当时的事实</b>，
@@ -190,26 +188,18 @@ public final class VoidWarehouseData extends SavedData {
      */
     private boolean loadedSuspicious;
 
-    /**
-     * 物品 → 装它的那些格（增量维护的查找索引，见类注释「性能」一节）。
-     *
-     * <p>与 {@link #entries} 严格同步：新增一格、删除一格、清空仓库时都会跟着改。
-     * 绝大多数物品只有一格，所以每个桶通常就一个元素。</p>
-     */
-    private final Map<Item, List<Entry>> index = new HashMap<>();
 
-    /** 统计缓存，-1 / null 表示需要重算 */
-    private int cachedCount = -1;
-    private BigInteger cachedTotal = null;
 
-    /** {@link #entries} 已经按哪一版顺序排好了；与 {@link VoidWarehouseSort#generation()} 不符就要重排 */
-    private int sortedGeneration = -1;
 
     /** 数量降序视图的缓存（视图下标 → 展示序号）；任何改动都会把它置空 */
     private int[] amountOrder;
 
+    /** 库存本体（清单 + 索引 + 统计缓存 + 顺序）。见 {@link WarehouseStore}。 */
+    private final WarehouseStore store = new WarehouseStore(this);
+
     /** 兑换规划器 + 可兑表缓存（见 {@link ExchangePlanner}）。 */
     private final ExchangePlanner planner = new ExchangePlanner(this);
+
     /** 取货 / 执行账的实现（见 {@link WithdrawService}）。与 planner 一样，只持有引用。 */
     private final WithdrawService withdrawer = new WithdrawService(this);
 
@@ -229,7 +219,7 @@ public final class VoidWarehouseData extends SavedData {
     /**
      * 统一展示序缓存（{@link #unifiedOrder()}）：真实库存格与可兑条目按创造栏顺序归并后的序列。
      *
-     * <p>编码：值 {@code >= 0} = {@link #entries} 下标；值 {@code < 0} = 可兑条目 {@code -(下标 + 1)}。</p>
+     * <p>编码：值 {@code >= 0} = {@link WarehouseStore#entries()} 下标；值 {@code < 0} = 可兑条目 {@code -(下标 + 1)}。</p>
      */
     private int[] unifiedOrder;
 
@@ -308,12 +298,12 @@ public final class VoidWarehouseData extends SavedData {
                 this.brokenEntries.add(broken.raw());
             }
         }
-        this.loadedEntryCount = this.entries.size();
+        this.loadedEntryCount = this.store.entries().size();
         this.loadedBrokenCount = this.brokenEntries.size();
         // 「读到空壳」这件事只在<b>此刻</b>有意义 —— entries 之后会随着玩家存取变化，
         // 那一半判据必须就地冻结。全是坏条目（一条都读不懂）不算空壳：
         // 那是 ITEMS_CODEC 有意保留下来的原文，会在下次写盘时原样写回。
-        this.loadedSuspicious = !loaded.isEmpty() && this.entries.isEmpty() && this.brokenEntries.isEmpty();
+        this.loadedSuspicious = !loaded.isEmpty() && this.store.entries().isEmpty() && this.brokenEntries.isEmpty();
         // 配方逐条解码：坏行静默跳过（只可能来自手工改档），绝不牵连仓库本身。
         // 回填时用的是<b>解码后的规范文本</b>而不是原始行 —— 于是坏行当场丢掉，
         // 不会再出现「数得出 5 条、实际只有 4 条能用」这种幽灵计数。
@@ -326,7 +316,7 @@ public final class VoidWarehouseData extends SavedData {
             this.planner.rebuildTree(this.recipesByOutput);
         }
         // 这里不排序：载入进来的顺序可能是旧文件的乱序，但第一次读之前
-        // ensureSorted() 一定会把它整成创造栏顺序（见 sortedGeneration 的初值 -1）。
+        // ensureSorted() 一定会把它整成创造栏顺序（见 WarehouseStore 里 sortedGeneration 的初值 -1）。
     }
 
     /**
@@ -663,116 +653,48 @@ public final class VoidWarehouseData extends SavedData {
         return this.amountOf(VoidWarehouseRecipeBook.itemOf(itemId));
     }
 
-    /**
-     * 统一合并入口：同一种物品只保留一格，数量累加。
-     * 老存档里「同类物品散在多格」的情况在这里被折叠成一格。
-     */
+    /** 实现见 {@link WarehouseStore#absorb}。 */
     private void absorb(Entry entry) {
-        Entry existing = this.find(entry.template());
-        if (existing == null) {
-            this.entries.add(entry);
-            this.indexEntry(entry);
-            this.invalidateOrder();
-        } else {
-            existing.add(entry.amount());
-        }
+        this.store.absorb(entry);
     }
 
-    /**
-     * 按「同 Item + 同数据组件」找那一格；找不到返回 null。
-     *
-     * <p>先按 {@link Item} 哈希到桶（通常是 1 个元素），再在桶内比对数据组件 ——
-     * 所以对「纯净物品」这个主流情况来说就是一次哈希查找，与仓库里有多少种物品无关。</p>
-     */
+
+    /** 实现见 {@link WarehouseStore#find}。 */
     Entry find(ItemStack stack) {
-        List<Entry> bucket = this.index.get(stack.getItem());
-        if (bucket == null) {
-            return null;
-        }
-        for (int i = 0; i < bucket.size(); i++) {
-            Entry entry = bucket.get(i);
-            if (ItemStack.isSameItemSameComponents(entry.template(), stack)) {
-                return entry;
-            }
-        }
-        return null;
+        return this.store.find(stack);
     }
 
-    /** 新增一格时把它登记进索引 */
-    private void indexEntry(Entry entry) {
-        this.index.computeIfAbsent(entry.template().getItem(), key -> new ArrayList<>(1)).add(entry);
-    }
 
-    /** 删除一格时把它从索引里摘掉（桶空了就把键一起删掉，不让索引白占内存） */
-    private void unindexEntry(Entry entry) {
-        Item item = entry.template().getItem();
-        List<Entry> bucket = this.index.get(item);
-        if (bucket == null) {
-            return;
-        }
-        // Entry 没有覆写 equals，所以 List#remove(Object) 按身份移除，正好是我们想要的
-        bucket.remove(entry);
-        if (bucket.isEmpty()) {
-            this.index.remove(item);
-        }
-    }
+
 
     // ------------------------------------------------------------------ 排列顺序
 
-    /**
-     * 保证 {@link #entries} 按当前顺序键排好。<b>惰性 + 幂等</b>，所有读路径的开头都会调它。
-     *
-     * <p>用 {@link List#sort}（底层 TimSort）而不是自己写比较 —— 它是<b>稳定排序</b>，
-     * 顺序键相同的条目会保持原有相对次序，不会出现「两个物品来回换位」的抖动。
-     * 而顺序键本身就是「物品 → 唯一序号」，本来也不会重复。</p>
-     *
-     * <p>只在版本对不上时才真正动手，所以稳态下每次读只是一次 int 比较；
-     * 已经排好的列表再排一次因为 TimSort 能识别有序段，也只是 O(n)。</p>
-     */
+    /** 实现见 {@link WarehouseStore#ensureSorted}。 */
     private void ensureSorted() {
-        int generation = VoidWarehouseSort.generation();
-        if (this.sortedGeneration == generation) {
-            return;
-        }
-        this.entries.sort(Comparator.comparingInt(entry -> VoidWarehouseSort.rankOf(entry.template())));
-        this.sortedGeneration = generation;
-        // 基础顺序变了 → 与可兑条目归并出来的统一展示序也作废
-        this.unifiedOrder = null;
-        // 顺序变了，写出去的存档也就变了（内容没变，但文件里的排列会更新）
-        this.setDirty();
+        this.store.ensureSorted();
     }
 
-    /** 有新格子追加到末尾时调：下次读之前整体重排一次 */
+
+    /** 实现见 {@link WarehouseStore#invalidateOrder}。 */
     private void invalidateOrder() {
-        this.sortedGeneration = -1;
-        this.unifiedOrder = null;
+        this.store.invalidateOrder();
     }
+
 
     // ------------------------------------------------------------------ 读
 
-    /** 仓库里有多少种物品 = 占了多少格 */
+    /** 实现见 {@link WarehouseStore#entryCount}。 */
     public int entryCount() {
-        this.recompute();
-        return this.cachedCount;
+        return this.store.entryCount();
     }
 
-    /** 仓库里一共有多少个物品（任意精度，不会溢出） */
+
+    /** 实现见 {@link WarehouseStore#totalAmount}。 */
     public BigInteger totalAmount() {
-        this.recompute();
-        return this.cachedTotal;
+        return this.store.totalAmount();
     }
 
-    private void recompute() {
-        if (this.cachedCount >= 0 && this.cachedTotal != null) {
-            return;
-        }
-        BigInteger total = BigInteger.ZERO;
-        for (Entry entry : this.entries) {
-            total = total.add(entry.amount());
-        }
-        this.cachedCount = this.entries.size();
-        this.cachedTotal = total;
-    }
+
 
     /**
      * 仓库页总页数，空仓库也算 1 页。
@@ -785,300 +707,92 @@ public final class VoidWarehouseData extends SavedData {
         return Math.max(1, (this.displayCount() + PAGE_SIZE - 1) / PAGE_SIZE);
     }
 
+    /** 实现见 {@link WarehouseStore#isEmpty}。 */
     public boolean isEmpty() {
-        this.ensureSorted();
-        return this.entries.isEmpty();
+        return this.store.isEmpty();
     }
 
-    /** 按格号取那一格；越界或空格返回 null */
+
+    /** 实现见 {@link WarehouseStore#entryAt}。 */
     public Entry entryAt(int index) {
-        if (index < 0) {
-            return null;
-        }
-        this.ensureSorted();
-        if (index >= this.entries.size()) {
-            return null;
-        }
-        return this.entries.get(index);
+        return this.store.entryAt(index);
     }
 
-    /** 按格号取展示堆叠（带 lore，中文），空格返回 {@link ItemStack#EMPTY}（诊断 / 自检用） */
+
+    /** 实现见 {@link WarehouseStore#displayAt}。 */
     public ItemStack displayAt(int index) {
-        Entry entry = this.entryAt(index);
-        return entry == null ? ItemStack.EMPTY : entry.display(false);
+        return this.store.displayAt(index);
     }
+
 
     // ------------------------------------------------------------------ 写
 
-    /**
-     * 入库。<b>潜影盒会被拆开</b>（空盒除外，见 {@link #unpackShulkerBox}），
-     * 其余物品（含带数据组件的物品）一律按「同物品 + 同数据组件」入库。</p>
-     *
-     * <p>同一种物品只会占一格，数量直接累加到那一格上（无上限）；
-     * 仓库里还没有这种物品时才新增一格 —— 新格子<b>追加在末尾</b>，位置由下一次读之前的
-     * {@link #ensureSorted()} 统一纠正成创造栏顺序，跟「第几个存进来」无关。</p>
-     *
-     * <p>收下时<b>会就地清空 {@code incoming}</b>（数量置 0）；被拒收时
-     * <b>原样不动 {@code incoming}</b>，调用方据此把物品留给玩家 / 留在漏斗里。
-     * 内部用 {@code copyWithCount(1)} 造样板，绝不会把同一个 {@link ItemStack} 实例
-     * 同时挂在两处，从根上杜绝复制。</p>
-     *
-     * @return 是否收下（{@code false} = 空物品）
-     */
+    /** 实现见 {@link WarehouseStore#insert}。 */
     public boolean insert(ItemStack incoming) {
-        if (incoming == null || incoming.isEmpty()) {
-            return false;
-        }
-        // <b>仓库终端本身不是货物</b>：它是打开仓库的钥匙（见 {@link VoidWarehouseTrigger}）。
-        // 收进来的话，仓库里就多了一格「取出来又能当终端用」的东西 —— 而它本身只是
-        // 改过名的工作台，存进来没有任何收益，只会让玩家困惑「为什么能取出来却存不回去」。
-        // 所以从<b>所有</b>入库路径一起挡掉：菜单存入、漏斗进货、方块掉落、打印机返还。
-        if (VoidWarehouseTrigger.isVoidWarehouse(incoming)) {
-            return false;
-        }
-        if (VoidWarehouseShulker.isShulkerBox(incoming)) {
-            return this.unpackShulkerBox(incoming);
-        }
-        return this.put(incoming);
+        return this.store.insert(incoming);
     }
 
-    /**
-     * 把潜影盒<b>拆开</b>入库：盒内物品按各自数量入库，盒子本身变成
-     * {@code 2 个潜影壳 + 1 个箱子}（原版配方）；<b>染色盒再额外吐出 1 个对应颜色的染料</b>
-     * （原版：染色盒 = 潜影盒 + 1 染料）。见 {@link VoidWarehouseShulker#dyeOf(ItemStack)}。
-     *
-     * <p><b>空盒子不拆</b>：一个东西都没装的潜影盒，直接当成普通物品整盒入库
-     * （占一格，记 1 个「潜影盒」）。这样玩家手里那个空盒子不会被偷偷换成壳和箱子，
-     * 语义也最直观 —— 空盒子就是空盒子。染色空盒同理，整盒入库、颜色原样保留。</p>
-     *
-     * <p><b>盒内物品照单全收</b>：不再校验盒内物品是否带数据组件（带 NBT 的物品
-     * 现在也允许入库），拆出来的每件都按各自数量入库。</p>
-     *
-     * <p>拆是一个「全成或全不成」的操作：校验全部通过之后才真正写入，中间不存在写一半的情况。</p>
-     *
-     * @return 是否收下
-     */
-    private boolean unpackShulkerBox(ItemStack box) {
-        if (VoidWarehouseShulker.isEmptyBox(box)) {
-            // 空盒子：当普通物品整盒入库（不拆成壳 + 箱）
-            this.put(box);
-            this.markChanged();
-            return true;
-        }
-        List<ItemStack> contents = VoidWarehouseShulker.contentsOf(box);
-        // 盒子里装着仓库终端 → 整笔拒收：拆开就等于「绕过 insert 把终端收进仓库」。
-        // 拆盒是「全成或全不成」的操作，所以必须在写任何一格之前判完 —— 判在循环里
-        // 就只能把已经拆出来的几样留下，反而更难解释。
-        for (ItemStack inside : contents) {
-            if (VoidWarehouseTrigger.isVoidWarehouse(inside)) {
-                return false;
-            }
-        }
-        for (ItemStack inside : contents) {
-            // contentsOf 给的是拷贝，put 会把它清空，不会影响到盒子本身
-            this.put(inside);
-        }
-        this.put(new ItemStack(Items.SHULKER_SHELL, VoidWarehouseShulker.SHELL_COST));
-        this.put(new ItemStack(Items.CHEST, VoidWarehouseShulker.CHEST_COST));
-        // 染色盒：原版是「潜影盒 + 1 染料」合成的，拆开时染料必须一起还回来。
-        // 无色盒这里拿到的是 EMPTY，直接跳过（不要 put 一个空堆叠）。
-        ItemStack dye = VoidWarehouseShulker.dyeOf(box);
-        if (!dye.isEmpty()) {
-            this.put(dye);
-        }
-        // 盒子本身已被「拆解」消耗掉
-        box.setCount(0);
-        this.markChanged();
-        return true;
-    }
 
-    /**
-     * 放进仓库（不做筛选），返回是否成功。
-     *
-     * <p>只有 {@link #insert} 与 {@link #restore} 会走到这里。</p>
-     */
-    private boolean put(ItemStack incoming) {
-        BigInteger count = BigInteger.valueOf(incoming.getCount());
-        this.planner.noteChanged(incoming.getItem());
-        Entry entry = this.find(incoming);
-        if (entry == null) {
-            Entry created = new Entry(incoming, count);
-            this.entries.add(created);
-            this.indexEntry(created);
-            // 新格子是追加在末尾的，顺序作废 —— 下次读之前 ensureSorted() 会把它插回正确位置
-            this.invalidateOrder();
-        } else {
-            entry.add(count);
-        }
-        incoming.setCount(0);
-        this.markChanged();
-        return true;
-    }
 
-    /**
-     * 回滚专用：把<b>刚刚从仓库里取出来、却没地方放</b>的物品原样放回去。
-     *
-     * <p>不受筛选规则限制 —— 这些物品本来就在仓库里（可能是本规则生效之前存进来的），
-     * 放回去是「归还」而不是「新存」，绝不能让它们卡在筛选规则外丢掉。</p>
-     */
+
+    /** 实现见 {@link WarehouseStore#restore}。 */
     void restore(ItemStack stack) {
-        if (stack == null || stack.isEmpty()) {
-            return;
-        }
-        this.put(stack);
+        this.store.restore(stack);
     }
+
 
     // ------------------------------------------------------------------ 扣减 / 增加的两个原语
 
-    /**
-     * 从某一格扣掉 {@code amount} 个；扣到 0 就把这一格连同索引一起摘掉。
-     *
-     * <p><b>这是整个仓库唯一一处「减少数量」的实现</b>：取出 1 个、取走一组、
-     * 聊天按量取货、漏斗出料、打印机补货、装盒扣材料、9 合 1 兑换……全部走这里。
-     * 早先这段「{@code subtract} + {@code entries.remove} + {@code unindexEntry}」
-     * 在 5 个方法里各抄了一份，靠人眼保证它们一致；现在只有一份，
-     * 想漏掉 {@code unindexEntry}（那会导致索引里挂着一格已经不在清单里的幽灵，
-     * 后续 {@code find} 返回一个 numbers 已经归零的对象）都不可能。</p>
-     *
-     * <p><b>不标脏</b>：调用方负责。理由是一次兑换要改好几格，
-     * 中间标脏会让「数量排序」视图缓存反复失效重建，纯属浪费。</p>
-     */
+    /** 实现见 {@link WarehouseStore#consume}。 */
     void consume(Entry entry, BigInteger amount) {
-        // 记账必须先于 subtract：这一格可能因为扣到 0 而被摘掉，摘掉之后照样能拿到 template，
-        // 但「先记后改」读起来没有歧义，也不依赖 Entry 的生命周期。
-        this.planner.noteChanged(entry.template().getItem());
-        entry.subtract(amount);
-        if (entry.amount().signum() <= 0) {
-            // Entry 没有覆写 equals，List#remove(Object) 按身份移除，正好只能摘掉这一格
-            this.entries.remove(entry);
-            this.unindexEntry(entry);
-        }
+        this.store.consume(entry, amount);
     }
 
-    /**
-     * 给某件<b>纯净物品</b>增加 {@code amount} 个；仓库里还没有这种物品就新开一格。
-     *
-     * <p>目前唯一的调用方是 9 合 1 兑换里的「找零」：拆一个铁块取出 1 个铁锭，
-     * 剩下的 8 个要作为<b>铁锭</b>退回仓库 —— 仓库原来可能一个铁锭都没有，
-     * 那就得凭空开出一格来。</p>
-     *
-     * <p>这里造的是<b>纯净</b>物品（{@code new ItemStack(item)}，无任何数据组件），
-     * 与 {@link #insert} 那条「玩家存进来的东西」完全不同：找零本来就是合成产物，
-     * 不可能带附魔或改名。所以它<b>不能</b>走 {@code insert}（那条路会拆潜影盒、会判筛选规则），
-     * 也不该走 {@code put}（那是给玩家存货用的，语义不同）。</p>
-     *
-     * <p>同样<b>不标脏</b>，由调用方统一收口。</p>
-     */
+
+    /** 实现见 {@link WarehouseStore#produce}。 */
     void produce(Item item, BigInteger amount) {
-        if (item == null || item == Items.AIR || amount.signum() <= 0) {
-            return;
-        }
-        this.planner.noteChanged(item);
-        Entry entry = this.find(new ItemStack(item));
-        if (entry == null) {
-            Entry created = new Entry(new ItemStack(item), amount);
-            this.entries.add(created);
-            this.indexEntry(created);
-            // 新格子是追加在末尾的，顺序作废（与 put 一致）
-            this.invalidateOrder();
-        } else {
-            entry.add(amount);
-        }
+        this.store.produce(item, amount);
     }
+
 
     // ------------------------------------------------------------------ 按物品查询 / 扣减
 
-    /**
-     * 仓库里现在有多少个「这种<b>纯净</b>物品」。
-     *
-     * <p>只按物品本身查（不考虑数据组件），因为潜影壳 / 箱子这类装盒原料本来就是纯净物品。
-     * 需要按「物品 + 数据组件」精确查时用 {@link #amountExact(ItemStack)}。</p>
-     */
+    /** 实现见 {@link WarehouseStore#amountOf}。 */
     public BigInteger amountOf(Item item) {
-        if (item == null || item == Items.AIR) {
-            return BigInteger.ZERO;
-        }
-        Entry entry = this.find(new ItemStack(item));
-        return entry == null ? BigInteger.ZERO : entry.amount();
+        return this.store.amountOf(item);
     }
 
-    /**
-     * 仓库里这种物品的<b>所有数据组件变体</b>合计多少个。
-     *
-     * <p>与 {@link #amountOf(Item)} 的区别：{@code amountOf} 走 {@link #find(ItemStack)}，
-     * 按「物品 + 数据组件」精确匹配，纯净样板只可能命中纯净那一格；
-     * 而取消 NBT 限制之后同一 Item 可能散在多格 —— 附魔书、药水、带自定义名的装备各占一格。
-     * 「按物品问有多少」的场景（材料列表、容器填充排队）要的是合计，
-     * 否则「仓库里有两百本附魔书却显示 0」。</p>
-     *
-     * <p>用增量维护的 {@link #index} 桶来查：命中桶时只遍历这一种物品的那几格，
-     * 复杂度 O(桶内变体数)，不摊全仓；桶不存在就说明仓库里根本没有这种物品。</p>
-     */
+
+    /** 实现见 {@link WarehouseStore#amountOfAllVariants}。 */
     public BigInteger amountOfAllVariants(Item item) {
-        if (item == null || item == Items.AIR) {
-            return BigInteger.ZERO;
-        }
-        List<Entry> bucket = this.index.get(item);
-        if (bucket == null || bucket.isEmpty()) {
-            return BigInteger.ZERO;
-        }
-        BigInteger total = BigInteger.ZERO;
-        for (Entry entry : bucket) {
-            total = total.add(entry.amount());
-        }
-        return total;
+        return this.store.amountOfAllVariants(item);
     }
 
-    /**
-     * 按「物品 + 数据组件」精确查数量（与 {@link #takeExact} 同一口径）。
-     *
-     * <p>取消 NBT 限制之后，仓库里同一 Item 可能有多格（不同数据组件各一格），
-     * 所以「取某个具体堆叠」之前必须用它的样板精确查，而不是 {@link #amountOf(Item)}
-     * 那种只按物品查的宽口径。</p>
-     */
+
+    /** 实现见 {@link WarehouseStore#amountExact}。 */
     public BigInteger amountExact(ItemStack sample) {
-        if (sample == null || sample.isEmpty()) {
-            return BigInteger.ZERO;
-        }
-        Entry entry = this.find(sample);
-        return entry == null ? BigInteger.ZERO : entry.amount();
+        return this.store.amountExact(sample);
     }
 
-    /**
-     * 按「纯净物品」扣减数量，用于潜影盒装盒时消耗潜影壳 / 箱子。
-     *
-     * <p>数量不够时<b>什么都不改</b>并返回 {@code false}，调用方据此放弃整次操作。
-     * 扣到 0 的那一格会被移除（与 {@link #take} 一致，不留空洞）。</p>
-     */
+
+    /** 实现见 {@link WarehouseStore#takeItem}。 */
     public boolean takeItem(Item item, int count) {
-        if (count <= 0) {
-            return true;
-        }
-        if (item == null || item == Items.AIR) {
-            return false;
-        }
-        Entry entry = this.find(new ItemStack(item));
-        BigInteger need = BigInteger.valueOf(count);
-        if (entry == null || entry.amount().compareTo(need) < 0) {
-            return false;
-        }
-        this.consume(entry, need);
-        this.markChanged();
-        return true;
+        return this.store.takeItem(item, count);
     }
+
 
     // ------------------------------------------------------------------ 空潜影盒库存
 
     /**
      * 仓库里现在有多少个<b>空潜影盒</b>（各种颜色都算）。
      *
-     * <p>空潜影盒是「整盒入库」的（见 {@link #unpackShulkerBox}），所以它们各自占一格
+     * <p>空潜影盒是「整盒入库」的（见 {@code unpackShulkerBox}），所以它们各自占一格
      * （不同颜色各一格）。这里把所有空盒的格子数量累加，用于「装盒时优先用空盒」：
      * 有空盒就用空盒装，省下潜影壳和箱子。</p>
      */
     public BigInteger emptyBoxCount() {
         BigInteger total = BigInteger.ZERO;
-        for (Entry entry : this.entries) {
+        for (Entry entry : this.store.entries()) {
             if (VoidWarehouseShulker.isEmptyBox(entry.template())) {
                 total = total.add(entry.amount());
             }
@@ -1098,8 +812,8 @@ public final class VoidWarehouseData extends SavedData {
         }
         int taken = 0;
         // 反向遍历，边扣边移除是安全的
-        for (int i = this.entries.size() - 1; i >= 0 && taken < wanted; i--) {
-            Entry entry = this.entries.get(i);
+        for (int i = this.store.entries().size() - 1; i >= 0 && taken < wanted; i--) {
+            Entry entry = this.store.entries().get(i);
             if (!VoidWarehouseShulker.isEmptyBox(entry.template())) {
                 continue;
             }
@@ -1484,7 +1198,7 @@ public final class VoidWarehouseData extends SavedData {
     /**
      * 仓库页的展示序：<b>只有真实库存格</b>，按创造模式物品栏顺序排好。
      *
-     * <p>值 = {@link #entries} 的下标（也就是恒等序列 {@code 0..n-1}）。
+     * <p>值 = {@link WarehouseStore#entries()} 的下标（也就是恒等序列 {@code 0..n-1}）。
      * 用一个 {@code int[]} 而不是对象数组，是因为界面每渲染一帧就要问 45 次
      * 「这一格是谁」，走基本类型数组没有装箱开销。</p>
      *
@@ -1505,7 +1219,7 @@ public final class VoidWarehouseData extends SavedData {
         if (this.unifiedOrder != null) {
             return this.unifiedOrder;
         }
-        int real = this.entries.size();
+        int real = this.store.entries().size();
         int[] order = new int[real];
         for (int i = 0; i < real; i++) {
             order[i] = i;
@@ -1543,10 +1257,10 @@ public final class VoidWarehouseData extends SavedData {
             return DisplaySlot.empty();
         }
         int code = order[displayIndex];
-        if (code < 0 || code >= this.entries.size()) {
+        if (code < 0 || code >= this.store.entries().size()) {
             return DisplaySlot.empty();
         }
-        return DisplaySlot.ofEntry(this.entries.get(code), code);
+        return DisplaySlot.ofEntry(this.store.entries().get(code), code);
     }
 
     /** 展示序里一共有几个可兑条目（界面提示用） */
@@ -1564,7 +1278,7 @@ public final class VoidWarehouseData extends SavedData {
      * 它的键（数量）会随着玩家每一次取出而变化，点一下就可能整页换人。界面侧的
      * {@link VoidWarehousePageContainer} 因此把顺序<b>钉住</b>，只在玩家停手 2 秒后才跟它。</p>
      *
-     * <p><b>只影响显示</b>：{@link #entries} 本身一个字都不动。</p>
+     * <p><b>只影响显示</b>：{@link WarehouseStore#entries()} 本身一个字都不动。</p>
      */
     int[] displayAmountOrder() {
         int[] base = this.unifiedOrder();
@@ -1633,514 +1347,65 @@ public final class VoidWarehouseData extends SavedData {
      *
      * @param boxMode 潜影盒模式（操作行换成「交出盒子」那一套，与普通格的口径保持一致）
      */
+
+    // ------------------------------------------------------------------ 展示堆叠（委托）
+
+    /**
+     * 「可兑 / 可合成」这一格长什么样。实现见 {@link WarehouseDisplay}。
+     *
+     * <p>门面只做转发：本类的 {@code unifiedOrder} 那套要同时看库存与可兑表（界面态），
+     * 而渲染是纯函数 —— 两者职责不同，代码也不该写在一起。</p>
+     */
     public static ItemStack buildExchangeDisplay(ExchangeOffer offer, boolean boxMode, boolean en) {
-        // 两类虚拟条目共用这一套渲染，只有「动词」和「角标」不同 —— 其余（数量、账单、
-        // 一次能拿多少、盒模式那一套）逐字相同，所以不复制一份方法，只把词换掉。
-        // 「兑换」说的是仓库替你做了一次换算，「合成」说的是仓库替你摆了合成格，
-        // 对玩家来说这一步的差别就在于「用的是哪套规则」，角标承担这个信息。
-        String verb = offer.craft() ? VoidWarehouseText.tr(en, "合成", "craft")
-                : VoidWarehouseText.tr(en, "兑换", "exchange");
-        String tag = offer.craft() ? VoidWarehouseText.tr(en, "（可合成）", " (craftable)")
-                : VoidWarehouseText.tr(en, "（可兑）", " (exch.)");
-
-        ItemStack stack = offer.template().copyWithCount(1);
-        stack.set(DataComponents.CUSTOM_NAME,
-                VoidWarehouseText.tinted(offer.template().getHoverName(), VoidWarehouseText.FACT)
-                        .append(VoidWarehouseText.line(tag, VoidWarehouseText.FACT)));
-
-        List<Component> lore = new ArrayList<>(4);
-        lore.addAll(exchangeSummary(offer, en));
-
-        // 操作行：与普通格一样的说法，口径统一（盒模式下就换成盒模式那一套）
-        if (boxMode) {
-            // 盒里实际能装多少：同样来自规划器（offer.boxed），不是「容量」也不是
-            // 「min(可兑数量, 容量)」。可兑数量可能远超一盒（上限由库存推出来，不是固定值），
-            // 所以这里必须写「实际装进去的个数」。
-            long packed = offer.boxed().longValue();
-            lore.add(VoidWarehouseText.line(en
-                    ? "Left-click: hand out 1 box (" + VoidWarehouseText.count(packed) + " items)"
-                    : "左键：交出 1 盒（" + VoidWarehouseText.count(packed) + " 个）",
-                    VoidWarehouseText.ACTION_RGB));
-            lore.add(VoidWarehouseText.line(
-                    VoidWarehouseText.tr(en, "右键：按数量取货", "Right-click: withdraw by amount"),
-                    VoidWarehouseText.ACTION_RGB));
-        } else {
-            // 普通模式的两行（左键 1 个 / 右键一组）与合成页<b>同一份实现</b>：
-            // 以前这里另抄了一遍，2026-11-21 改口径时就得改两处 —— 现在只剩一处。
-            normalActionLines(lore, offer, verb, en);
-        }
-        lore.add(VoidWarehouseText.line(offer.craft()
-                ? VoidWarehouseText.tr(en, "仓库里没有这种物品，靠已学会的配方扣原料取出",
-                "Not in stock: taken by consuming ingredients of a known recipe")
-                : VoidWarehouseText.tr(en, "仓库里没有这种物品，靠合成兑换取出",
-                "Not in stock: taken via crafting exchange"),
-                VoidWarehouseText.NOTE));
-
-        stack.set(DataComponents.LORE, new ItemLore(lore));
-        return stack;
+        return WarehouseDisplay.buildExchangeDisplay(offer, boxMode, en);
     }
 
-    /**
-     * 普通模式的操作行：<b>左键 1 个、右键一组</b> —— 合成页与仓库页共用这一份。
-     *
-     * <p>「一组」不写死 64：一次到底能拿多少必须问规划器（{@link ExchangeOffer#bulk()}）。
-     * 仓库里只有 9 个铁粒时它给 1（此时左右键结果相同，合成一行说；
-     * 分开写两行「左键 1 个 / 右键 1 个」只会占地方），只有上级可拆时它给 63
-     * （拆 7 块正好 63；要 64 就得拆 8 块、仓库里留下零头）。
-     * 照抄 {@code min(堆叠上限, 可兑数量)} 会在这些情况下高估 —— 那是 1.0.15 修过的老毛病。</p>
-     */
-    private static void normalActionLines(List<Component> lore, ExchangeOffer offer, String verb, boolean en) {
-        int max = Math.max(1, offer.template().getMaxStackSize());
-        long bulk = offer.bulk().longValue();
-        if (bulk <= 1) {
-            // 这一格一共只兑得出 1 个：左右键结果相同，合并一行说，别让人以为右键能多拿。
-            lore.add(VoidWarehouseText.line(
-                    VoidWarehouseText.tr(en, "左键 / 右键：" + verb + " 1 个",
-                            "Left-click / Right-click: " + verb + " 1"),
-                    VoidWarehouseText.ACTION_RGB));
-            return;
-        }
-        lore.add(VoidWarehouseText.line(
-                VoidWarehouseText.tr(en, "左键：" + verb + " " + LEFT_CLICK_AMOUNT + " 个",
-                        "Left-click: " + verb + " " + LEFT_CLICK_AMOUNT),
-                VoidWarehouseText.ACTION_RGB));
-        if (bulk >= max) {
-            lore.add(VoidWarehouseText.line(
-                    VoidWarehouseText.tr(en, "右键：" + verb + " " + max + " 个",
-                            "Right-click: " + verb + " " + max),
-                    VoidWarehouseText.ACTION_RGB));
-        } else if (bulk >= offer.obtainable().longValue()) {
-            // 仓库里一共就这么多可兑 —— 一次就能全拿走
-            lore.add(VoidWarehouseText.line(en
-                    ? "Right-click: " + verb + " " + VoidWarehouseText.count(bulk)
-                    + " (as many as " + (offer.craft() ? "craftable" : "available") + ")"
-                    : "右键：" + verb + " " + VoidWarehouseText.count(bulk)
-                    + " 个（最多" + (offer.craft() ? "做得出" : "兑得出") + "这么多）",
-                    VoidWarehouseText.ACTION_RGB));
-        } else {
-            // 仓库里能兑更多，但一次取不到一组 —— 因为上级只能按整块拆
-            lore.add(VoidWarehouseText.line(en
-                    ? "Right-click: " + verb + " " + VoidWarehouseText.count(bulk)
-                    + " (whole blocks only, no leftovers)"
-                    : "右键：" + verb + " " + VoidWarehouseText.count(bulk)
-                    + " 个（按整块拆，不留零头）",
-                    VoidWarehouseText.ACTION_RGB));
-        }
-    }
-
-    /**
-     * <b>合成页</b>专用的渲染：同一个「可兑 / 可合成」条目，动作行换成合成页那一套。
-     *
-     * <p>与 {@link #buildExchangeDisplay} 的差别只有一处：不再写「仓库里没有这种物品」
-     * 那一行 —— 合成页的内容<b>与存量无关</b>，很多条目现在仓库里就有，照抄那句话会是假的。</p>
-     *
-     * <p><b>取货数量两边完全一致</b>：左键 1 个、右键一组、Shift 一组、盒模式一盒（右键改输入数量）。
-     * 曾经这里左键写「一组」，于是同一个动作在仓库页给 1 个、在合成页给 64 个 ——
-     * 数量不该跟着页签变（2026-11-20 明确要求）；「一组」这个量挪到右键才合理，
-     * 因为仓库页的右键本来就是取一组（2026-11-21 玩家指出）。</p>
-     *
-     * <p>数量、账单仍然全部来自 {@link #exchangeSummary} 与 {@code offer.obtainable()} /
-     * {@code offer.boxed()}（规划器算出来的真值），没有在这里重新推一遍算式。</p>
-     */
+    /** 合成页条目的展示堆叠（{@code inStock} 由调用方算好传进来）。实现见 {@link WarehouseDisplay}。 */
     public static ItemStack buildCatalogDisplay(ExchangeOffer offer, boolean boxMode, long inStock, boolean en) {
-        String verb = offer.craft() ? VoidWarehouseText.tr(en, "合成", "craft")
-                : VoidWarehouseText.tr(en, "兑换", "exchange");
-        // 做不出来的条目：角标直接写「缺料」并且用红色 —— 名字那一行是玩家扫列表时
-        // 唯一一定会读到的位置，缺料信息不能只藏在 tooltip 的第二屏。
-        boolean craftable = offer.obtainable().signum() > 0;
-        String tag = !craftable
-                ? VoidWarehouseText.tr(en, "（缺料）", " (missing)")
-                : (offer.craft() ? VoidWarehouseText.tr(en, "（可合成）", " (craftable)")
-                : VoidWarehouseText.tr(en, "（可兑）", " (exch.)"));
-        ChatFormatting tagColor = craftable ? VoidWarehouseText.FACT : VoidWarehouseText.COST;
-
-        ItemStack stack = offer.template().copyWithCount(1);
-        stack.set(DataComponents.CUSTOM_NAME,
-                VoidWarehouseText.tinted(offer.template().getHoverName(), tagColor)
-                        .append(VoidWarehouseText.line(tag, tagColor)));
-
-        List<Component> lore = new ArrayList<>(6);
-        lore.addAll(exchangeSummary(offer, en));
-
-        if (!craftable) {
-            // 0 个的时候「左键：合成 0 个」是无意义的噪音，还会让人以为点了能拿到东西。
-            // 换成一句下一步该做什么 —— 缺料清单就在上面几行，标红的那几项就是答案。
-            lore.add(VoidWarehouseText.line(
-                    VoidWarehouseText.tr(en,
-                            "凑齐上面标红的原料后，左键即可合成",
-                            "Gather the red ingredients above, then left-click to craft"),
-                    VoidWarehouseText.NOTE));
-        } else if (boxMode) {
-            lore.add(VoidWarehouseText.line(en
-                            ? "Left-click: hand out 1 box (" + VoidWarehouseText.count(offer.boxed()) + " items)"
-                            : "左键：交出 1 盒（" + VoidWarehouseText.count(offer.boxed()) + " 个）",
-                    VoidWarehouseText.ACTION_RGB));
-            // 盒模式的右键仍是「输入数量」：一盒一盒拿太粗，玩家常常只差几百个。
-            lore.add(VoidWarehouseText.line(
-                    VoidWarehouseText.tr(en, "右键：按数量取货", "Right-click: withdraw by amount"),
-                    VoidWarehouseText.ACTION_RGB));
-        } else {
-            // 🔴 普通模式：<b>左键 1 个、右键一组</b>（2026-11-21 玩家要求）。
-            //    这里不许再写「按数量取货」：同一页两套口径，玩家点右键会被界面骗去输数字。
-            normalActionLines(lore, offer, verb, en);
-        }
-        // 仓库里真有这个物品时补一行存量：合成页列的是「还能做多少」，
-        // 不写清「现在已经有多少」，玩家会以为手里那些凭空没了。
-        // 存量由调用方（界面容器）从仓库读，静态方法这里不碰数据实例。
-        if (inStock > 0) {
-            lore.add(VoidWarehouseText.line(en
-                            ? "Already stored: " + VoidWarehouseText.count(BigInteger.valueOf(inStock))
-                            : "仓库已有 " + VoidWarehouseText.count(BigInteger.valueOf(inStock)),
-                    VoidWarehouseText.VALUE));
-        }
-        stack.set(DataComponents.LORE, new ItemLore(lore));
-        return stack;
+        return WarehouseDisplay.buildCatalogDisplay(offer, boxMode, inStock, en);
     }
 
-    /**
-     * 账目本体。只有一项原料时是一句话 —— {@code 可合成 2 个，用 绿宝石 18 个} /
-     * {@code 可拆出 9 个，拆 铁块 1 个}；两项以上转清单，见下方「两种排法」。
-     *
-     * <p>配色与聊天提示同一套：<b>无关紧要的文字灰、关键数字亮绿</b>。
-     * 「哪个是要拿的量、哪个是要付的量」靠紧挨着的词就能读出来。</p>
-     *
-     * <h2>两种排法：一项写完，多项成清单</h2>
-     * <p>原版 tooltip <b>不会自动折行</b> —— 一行有多长，框就撑多宽，撑出屏幕的部分直接被裁掉。
-     * 配方扣料的账目动辄六七种原料（灰色地毯那种：线 / 骨粉 / 凋灵玫瑰 / 白色羊毛 / 黑色染料 /
-     * 白色染料 / 骨头），拼成一行一百多个半角宽，右边必然看不见。所以按项数分两种排法：</p>
-     * <pre>
-     *   一项：可合成 2 个，用 绿宝石 18 个          ← 一句话写完，不为一项摆个清单
-     *
-     *   多项：可合成 3,708 个                      ← 首行只写「能拿多少」
-     *         - 线 9,136 个                        ← 一项一行，横向永远不会出界
-     *         - 骨粉 2 个
-     *         - 凋灵玫瑰 1,154 个
-     * </pre>
-     *
-     * <p><b>为什么不是「能兑几个」+「消耗什么」两行</b>：玩家反馈过那是<b>双排冗余</b>
-     * —— 两行说的是同一件事，分成两行反而要来回对数字。清单不是那个东西：首行只有
-     * 「能拿多少」，下面每行是<b>一项原料</b>，逐项左对齐，扫一眼就能把账对上。</p>
-     *
-     * <p><b>拆零场景用「拆 / 找回」分组</b>（{@code - 拆 铁块 1 个} / {@code - 找回 铁锭 8 个}）：
-     * 一进一出写在同一套缩进里，不用回头读第一句就知道哪行是掏出去的、哪行是找回来的。</p>
-     *
-     * <p><b>账目里一项都解析不出来</b>时只留「可合成 N 个」，不留孤零零的「，用 」。</p>
-     */
-    private static List<Component> exchangeSummary(ExchangeOffer offer, boolean en) {
-        // 做不出来的配方条目：首行说明状态，下面列完整原料清单，缺料的行整行红色。
-        // 这条路不参与「可合成 N 个」的排版 —— 0 个写出来只会让人以为界面坏了。
-        if (offer.obtainable().signum() <= 0) {
-            return shortfallSummary(offer, en);
-        }
-        boolean split = splitsFromAbove(offer);
-        List<MutableComponent> costs = ledgerChunks(offer, true, en);
-        List<MutableComponent> refunds = ledgerChunks(offer, false, en);
-
-        MutableComponent head = VoidWarehouseText.body(split
-                ? VoidWarehouseText.tr(en, "可拆出 ", "Uncraftable now: ")
-                : VoidWarehouseText.tr(en, "可合成 ", "Craftable now: "));
-        head.append(VoidWarehouseText.key(VoidWarehouseText.count(offer.obtainable())));
-        head.append(VoidWarehouseText.body(en ? " pc" : " 个"));
-
-        List<Component> lines = new ArrayList<>(costs.size() + refunds.size() + 1);
-        int total = costs.size() + refunds.size();
-        if (total == 0) {
-            lines.add(head);
-            return lines;
-        }
-        if (total == 1) {
-            // 只有一项：仍然一句话写完 —— 为一项摆个清单，只是把同一句话拆成两行
-            String tag = !costs.isEmpty()
-                    ? (split ? VoidWarehouseText.tr(en, "，拆 ", ", uncraft ")
-                            : VoidWarehouseText.tr(en, "，用 ", ", using "))
-                    : VoidWarehouseText.tr(en, "，找回 ", ", refunds ");
-            head.append(VoidWarehouseText.body(tag)).append(costs.isEmpty() ? refunds.get(0) : costs.get(0));
-            lines.add(head);
-            return lines;
-        }
-        // 两项以上：一项一行
-        lines.add(head);
-        String costTag = split ? VoidWarehouseText.tr(en, "拆 ", "uncraft ") : "";
-        for (MutableComponent chunk : costs) {
-            lines.add(ledgerLine(costTag, chunk));
-        }
-        String refundTag = VoidWarehouseText.tr(en, "找回 ", "refund ");
-        for (MutableComponent chunk : refunds) {
-            lines.add(ledgerLine(refundTag, chunk));
-        }
-        return lines;
-    }
-
-    /**
-     * 「现在做不出」条目的账目：首行说明状态，下面逐行列出这条配方要什么，
-     * <b>仓库给不出的那几行整行标红</b>，并在行尾写出还差多少。
-     *
-     * <h2>为什么不是「只列缺的那几项」</h2>
-     * <p>玩家问的是「为什么做不出」。只列缺的三项，他不知道这条配方本来还要什么，
-     * 也不知道差的量占总需求多少；列全量、把缺的标红，一眼就能分清
-     * 「我有大半、只差一点」和「我什么都没有」。这也是玩家明确要求的形态：
-     * <b>缺料的那一行红色高亮</b>，而不是把缺料单独抽出来。</p>
-     *
-     * <h2>数量口径</h2>
-     * <p>{@code need} 是「做<b>一次</b>」的总需求（中间产物已经按库存展开成叶子）。
-     * 缺料量是其中仓库现库存不够的那部分，两者都由同一个模拟器给出
-     * （见 {@code VoidWarehouseRecipes#shortfall}），不存在第二个算法。</p>
-     */
-    private static List<Component> shortfallSummary(ExchangeOffer offer, boolean en) {
-        List<Component> lines = new ArrayList<>(8);
-        lines.add(VoidWarehouseText.line(
-                VoidWarehouseText.tr(en, "缺少原料，暂时做不出", "Missing ingredients — cannot craft yet"),
-                VoidWarehouseText.COST));
-        VoidWarehouseRecipes.Shortfall shortfall = offer.shortfall();
-        if (shortfall == null || shortfall.need().isEmpty()) {
-            // 连诊断都拿不到（理论上走不到）：至少把状态说清楚，不留一条空清单。
-            return lines;
-        }
-        for (Map.Entry<String, BigInteger> entry : shortfall.need().entrySet()) {
-            Item item = resolveItem(entry.getKey());
-            if (item == null) {
-                continue;
-            }
-            BigInteger lacking = shortfall.missing().getOrDefault(entry.getKey(), BigInteger.ZERO);
-            Component name = new ItemStack(item).getHoverName();
-            String amount = VoidWarehouseText.count(entry.getValue());
-            if (lacking.signum() > 0) {
-                // 整行红：标签、物品名、需求数量、差额全都用 COST 语义色。
-                // 数量也在这里退成红色（而不是保留亮金）—— 这一行要传达的是「不够」，
-                // 混两种颜色会让玩家以为只有数字部分是问题。
-                lines.add(VoidWarehouseText.tinted(Component.literal("- "), VoidWarehouseText.COST)
-                        .append(VoidWarehouseText.tinted(name, VoidWarehouseText.COST))
-                        .append(VoidWarehouseText.tinted(
-                                Component.literal(" " + amount + VoidWarehouseText.tr(en, " 个", " pc")
-                                        + VoidWarehouseText.tr(en,
-                                        "（缺 " + VoidWarehouseText.count(lacking) + " 个）",
-                                        " (short " + VoidWarehouseText.count(lacking) + ")")),
-                                VoidWarehouseText.COST)));
-            } else {
-                MutableComponent line = VoidWarehouseText.body("- ");
-                line.append(VoidWarehouseText.body(name));
-                line.append(VoidWarehouseText.body(" "));
-                line.append(VoidWarehouseText.key(amount));
-                line.append(VoidWarehouseText.body(en ? " pc" : " 个"));
-                lines.add(line);
-            }
-        }
-        return lines;
-    }
-
-    /** 清单里的一行：{@code - [标签] 物品 数量 个}（标签只有拆零场景才有） */
-    private static Component ledgerLine(String tag, MutableComponent chunk) {
-        MutableComponent line = VoidWarehouseText.body("- " + tag);
-        line.append(chunk);
-        return line;
-    }
-
-    /**
-     * 把账目拆成一项一块：{@code 线 9,136 个}。只拆不排，排版交给
-     * {@link #exchangeSummary(ExchangeOffer, boolean)}。
-     *
-     * <p>必须走 {@link #resolveItem}：账单里可能混着配方本那套「带命名空间的 id」
-     * （配方扣料的条目就是这样），直接喂给 9 合 1 的解析器会拼出非法标识。
-     * 解析不出来的项直接跳过 —— 宁可少写一项，也不能在 tooltip 里塞一坨非法字符。</p>
-     *
-     * <p>物品名保持成组件（{@code getHoverName()}），<b>不 {@code getString()}</b> ——
-     * 否则专用服务器上会解析成英文名（见 {@link VoidWarehouseText#tinted(Component, ChatFormatting)}）。</p>
-     */
-    private static List<MutableComponent> ledgerChunks(ExchangeOffer offer, boolean negatives, boolean en) {
-        List<MutableComponent> chunks = new ArrayList<>(4);
-        for (VoidWarehouseExchange.Delta delta : offer.totalCost()) {
-            if (negatives != (delta.change().signum() < 0)) {
-                continue;
-            }
-            Item item = resolveItem(delta.itemId());
-            if (item == null) {
-                continue;
-            }
-            MutableComponent chunk = Component.empty();
-            chunk.append(VoidWarehouseText.body(new ItemStack(item).getHoverName()));
-            chunk.append(VoidWarehouseText.body(" "));
-            chunk.append(VoidWarehouseText.key(VoidWarehouseText.count(delta.change().abs())));
-            chunk.append(VoidWarehouseText.body(en ? " pc" : " 个"));
-            chunks.add(chunk);
-        }
-        return chunks;
-    }
-
-    /**
-     * 这份账目是「拆上级找零」还是「向上合成」？
-     *
-     * <p>判据是<b>被扣走的物品在兑换表里的价值</b>（{@code 9 个下级 = 1 个上级} 那个价值）：
-     * 比目标物品值钱 = 拆零，比目标便宜 = 合成。只要被扣的里面有一个比目标值钱，
-     * 就按拆零说 —— 这是能让玩家一眼看懂的口径，
-     * 因为「拆」和「用」指向的是完全不同的仓库格子。</p>
-     *
-     * <p>为什么不用「层级」：表里现在同时有 9:1 与 4:1 两种比例，
-     * 海晶石和海晶石砖离海晶碎片都只有一跳，但一个值 4、一个值 9 ——
-     * 层级分不出谁大谁小，价值才分得出。</p>
-     */
-    private static boolean splitsFromAbove(ExchangeOffer offer) {
-        // 配方扣料的条目一律算「可合成」：它扣的全是配方原料，不存在「拆上级」这回事。
-        // 不加这一句的话，产物恰好也在兑换表里时（比如铁锭），会被拿去做价值比较，
-        // 万一某个原料比它值钱，界面就会把「扣 4 个圆石合成活塞」写成「可拆出」。
-        if (offer.craft()) {
-            return false;
-        }
-        VoidWarehouseExchange.Table table = VoidWarehouseExchange.active();
-        if (!table.contains(offer.itemId())) {
-            return false;
-        }
-        BigInteger target = table.valueOf(offer.itemId());
-        for (VoidWarehouseExchange.Delta delta : offer.totalCost()) {
-            if (delta.change().signum() < 0 && table.contains(delta.itemId())
-                    && table.valueOf(delta.itemId()).compareTo(target) > 0) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * 这个堆叠允不允许存进虚空仓库。
-     *
-     * <p>规则：<b>只要非空就收</b>。带 NBT（数据组件）的物品 —— 受损工具 / 附魔物品 /
-     * 改过名的物品 / 药水 / 写了字的书 —— 现在<b>一律放行</b>，不再在仓库这一层做筛选。
-     * 「一格一种形态」仍然成立：带不同数据组件的物品各占一格，数量照常无上限。</p>
-     *
-     * <p>是否放行某个物品，改由<b>玩家自己在漏斗里过滤</b>（分类物白名单，见
-     * {@link VoidWarehouseHopper} / {@link VoidWarehouseClassifier}），仓库本身不替玩家做主。</p>
-     *
-     * <p><b>潜影盒是例外</b>：它虽然常常带 {@code CONTAINER} 组件，但不走这条路 ——
-     * 它在 {@link #insert} 里就被拆成原料了，见 {@link #isInsertable}。</p>
-     */
+    /** 实现见 {@link WarehouseStore#isStorable}。 */
     public static boolean isStorable(ItemStack stack) {
-        return stack != null && !stack.isEmpty();
+        return WarehouseStore.isStorable(stack);
     }
 
-    /**
-     * 这个堆叠能不能「交给仓库处理」（可以被 {@link #insert} 收下或拆解）。
-     *
-     * <p>= 任意非空物品 <b>或</b> 潜影盒（非空潜影盒会被拆开，空盒整盒入库）。
-     * 漏斗那类「先筛一遍再决定要不要搬」的调用方要用的是这一个，而不是 {@link #isStorable}。</p>
-     */
+
+    /** 实现见 {@link WarehouseStore#isInsertable}。 */
     public static boolean isInsertable(ItemStack stack) {
-        if (stack == null || stack.isEmpty()) {
-            return false;
-        }
-        // 仓库终端不收（与 {@link #insert} 同一口径）。放在这里是为了让漏斗的 drain
-        // 少白跑一趟 insert，也让「上方容器整格搬」的循环不把终端吸进来又原样吐回去。
-        if (VoidWarehouseTrigger.isVoidWarehouse(stack)) {
-            return false;
-        }
-        return VoidWarehouseShulker.isShulkerBox(stack) || isStorable(stack);
+        return WarehouseStore.isInsertable(stack);
     }
 
-    /**
-     * 从第 {@code index} 格取出至多 {@code wanted} 个，返回实际取出的数量。
-     *
-     * <p>取空的那一格会被移除，后面的格子整体前移（「一种物品一格」，不留空洞）。</p>
-     */
+
+    /** 实现见 {@link WarehouseStore#take}。 */
     public int take(int index, int wanted) {
-        return this.takeEntry(this.entryAt(index), wanted);
+        return this.store.take(index, wanted);
     }
 
-    /**
-     * 按<b>格子对象</b>扣减（不经过下标）。
-     *
-     * <p>界面上「位置钉住」的那一页记的就是 {@link Entry} 本身：仓库的 {@code entries}
-     * 是一个会增删、会重排的 List，下标今天稳定不代表点击那一刻还稳定 ——
-     * 而对象身份只要没被扣到 0 就一直有效。所以钉住的路径一律走这里。</p>
-     */
+
+    /** 实现见 {@link WarehouseStore#takeEntry}。 */
     public int takeEntry(Entry entry, int wanted) {
-        if (entry == null || wanted <= 0) {
-            return 0;
-        }
-        BigInteger actual = entry.amount().min(BigInteger.valueOf(wanted));
-        if (actual.signum() <= 0) {
-            return 0;
-        }
-        this.consume(entry, actual);
-        this.markChanged();
-        // actual <= wanted（int），安全
-        return actual.intValue();
+        return this.store.takeEntry(entry, wanted);
     }
 
-    /**
-     * 按「分类物」扣减：用手里这个堆叠当<b>样板</b>，从仓库里拿走至多 {@code wanted} 个。
-     *
-     * <p>与 {@link #take(int, int)} 的区别是「按格号取」和「按拿着的那件东西取」。
-     * 漏斗出料时手里只有漏斗格里的那一个分类物，并没有仓库格号 ——
-     * 而且仓库的格号会随着取空/入库不断变化，拿格号当凭据不安全，
-     * 所以这里用<b>物品 + 数据组件</b>精确匹配（与 {@link #find} 同一套判定，
-     * 也就是「仓库里那一格到底存的是不是这种东西」的唯一定义）。</p>
-     *
-     * <p>取空的那一格会被移除（不留空洞），与其它取出路径完全一致。</p>
-     *
-     * @return 实际取出的数量（0 = 仓库里没有这种物品，或数量本来就不够/参数非法）
-     */
+
+    /** 实现见 {@link WarehouseStore#takeExact}。 */
     public int takeExact(ItemStack sample, int wanted) {
-        if (sample == null || sample.isEmpty() || wanted <= 0) {
-            return 0;
-        }
-        Entry entry = this.find(sample);
-        if (entry == null) {
-            return 0;
-        }
-        BigInteger actual = entry.amount().min(BigInteger.valueOf(wanted));
-        if (actual.signum() <= 0) {
-            return 0;
-        }
-        this.consume(entry, actual);
-        this.markChanged();
-        // actual <= wanted（int），安全
-        return actual.intValue();
+        return this.store.takeExact(sample, wanted);
     }
 
-    /**
-     * 与 {@link #takeExact} 一样按样板扣减，但<b>把扣下来的东西作为真实堆叠返回</b>。
-     *
-     * <p>为什么需要它：打印机这类「替玩家把货放进背包」的场景，光知道
-     * 「扣成功了」不够 —— 还得拿到那个带完整数据组件的 {@link ItemStack} 才能塞进
-     * 背包槽位，否则玩家拿到的是凭空 {@code new ItemStack(item)}，附魔书、
-     * 药水一类的数据会在搬运过程中被抹掉。</p>
-     *
-     * <p>数量不够时返回「能给的最大数量」而不是整批失败 —— 仓库里只剩 3 个圆石时，
-     * 能拿 3 个总比一个都拿不到强。</p>
-     *
-     * @param wanted 想要多少个（会被该物品的原版堆叠上限夹住）
-     * @return 取出的堆叠；一件都没有（或参数非法）时返回<b>空堆叠</b>，绝不返回 null
-     */
+
+    /** 实现见 {@link WarehouseStore#takeStack}。 */
     public ItemStack takeStack(ItemStack sample, int wanted) {
-        if (sample == null || sample.isEmpty() || wanted <= 0) {
-            return ItemStack.EMPTY;
-        }
-        Entry entry = this.find(sample);
-        if (entry == null) {
-            return ItemStack.EMPTY;
-        }
-        ItemStack template = entry.template();
-        int limit = Math.min(wanted, Math.max(1, template.getMaxStackSize()));
-        BigInteger actual = entry.amount().min(BigInteger.valueOf(limit));
-        if (actual.signum() <= 0) {
-            return ItemStack.EMPTY;
-        }
-        this.consume(entry, actual);
-        this.markChanged();
-        // copyWithCount：切断与 template 的实例关联（template 恒为 1 个样用）
-        return template.copyWithCount(actual.intValue());
+        return this.store.takeStack(sample, wanted);
     }
 
-    /** 清空整个仓库（目前没有界面入口，保留给指令 / 调试使用） */
+
+    /** 实现见 {@link WarehouseStore#clearContent}。 */
     public void clearContent() {
-        if (this.entries.isEmpty()) {
-            return;
-        }
-        this.entries.clear();
-        this.index.clear();
-        // 整体清空没有逐件记账的机会：让下一次重算把每个产物都算一遍。
-        // 依赖集不用重建 —— 配方结构没变，只是全部库存归零。
-        this.planner.bustCraftCache();
-        this.markChanged();
+        this.store.clearContent();
     }
+
 
     // ------------------------------------------------------------------ 载入指纹
 
@@ -2155,7 +1420,7 @@ public final class VoidWarehouseData extends SavedData {
      * 被特意保留下来的坏条目。</p>
      *
      * <p><b>这个结论在构造的那一刻就定死了</b>（见 {@link #loadedSuspicious}）：
-     * 玩家可以随时把仓库里的东西取空，那时 {@link #entries} 为空是<b>正常的</b>，
+     * 玩家可以随时把仓库里的东西取空，那时 {@link WarehouseStore#entries()} 为空是<b>正常的</b>，
      * 不能反过来说它是空壳 —— 实测踩过：载入 2 条合法数据 → 玩家清空 → 闸门误报、
      * 整个仓库再也访问不了。true 空仓库（新世界 / 玩家自己清空的）不会误报。</p>
      */
@@ -2181,13 +1446,36 @@ public final class VoidWarehouseData extends SavedData {
     /**
      * 任何改动都要走这里：让统计缓存与「数量排序」视图缓存失效，并标记存档为脏。
      *
-     * <p>注意<b>不动</b> {@link #sortedGeneration}：删格子（取空）与改数量都不会破坏
+     * <p>注意<b>不动</b> {@code sortedGeneration}：删格子（取空）与改数量都不会破坏
      * 基础顺序，只有「新增一种物品」才会（那由 {@link #invalidateOrder()} 单独负责）。
      * 这样普通的取出/存入不会触发一次无谓的重排。</p>
      */
+    /**
+     * 库存里有一件物品的账动了（{@link WarehouseStore} 的原语回调这里）。
+     *
+     * <p>只记「哪些产物受影响」，具体重算合并到下一次读 —— 见 {@link ExchangePlanner}。</p>
+     */
+    void noteChanged(Item item) {
+        this.planner.noteChanged(item);
+    }
+
+    /** 基础顺序变了：与可兑条目归并出来的统一展示序作废。 */
+    void dropUnifiedOrder() {
+        this.unifiedOrder = null;
+    }
+
+    /** 顺序重排之后存档内容变了（条目没变，但文件里的排列会更新），要标脏。 */
+    void saveDirty() {
+        this.setDirty();
+    }
+
+    /** 整体清空没有逐件记账的机会：让下一次重算把每个产物都算一遍。 */
+    void bustCraftCache() {
+        this.planner.bustCraftCache();
+    }
+
     void markChanged() {
-        this.cachedCount = -1;
-        this.cachedTotal = null;
+        this.store.invalidateStats();
         this.amountOrder = null;
         // 库存一动，「能兑出什么、能兑多少」就全变了。
         //
@@ -2212,8 +1500,8 @@ public final class VoidWarehouseData extends SavedData {
      * <p>坏原文排在最后，顺序稳定；它们不参与仓库的任何逻辑，只是「借道」存续。</p>
      */
     List<Decoded> decodedEntries() {
-        List<Decoded> list = new ArrayList<>(this.entries.size() + this.brokenEntries.size());
-        for (Entry entry : this.entries) {
+        List<Decoded> list = new ArrayList<>(this.store.entries().size() + this.brokenEntries.size());
+        for (Entry entry : this.store.entries()) {
             list.add(new Decoded.Ok(
                     new RawEntry(Optional.of(entry.template()), Optional.empty(), Optional.of(entry.amount()))));
         }

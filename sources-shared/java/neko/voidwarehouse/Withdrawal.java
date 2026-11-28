@@ -88,7 +88,7 @@ public final class Withdrawal {
             }
             // ①' 现场装的那条：本体与盒内实物是**分开付过钱**的，必须分开退。
             // 少了这一步，下游一拒收就整盒消失（而那只空壳的账已经扣掉了）。
-            this.data.restore(VoidWarehouseData.shellOf(this.sample).copyWithCount(back));
+            this.data.restore(WithdrawService.shellOf(this.sample).copyWithCount(back));
             for (ItemStack part : this.payload) {
                 long n = (long) part.getCount() * back;
                 if (n > 0) {

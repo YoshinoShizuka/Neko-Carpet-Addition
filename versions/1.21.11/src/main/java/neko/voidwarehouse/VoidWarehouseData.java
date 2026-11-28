@@ -887,14 +887,6 @@ public final class VoidWarehouseData extends SavedData {
     }
 
     /**
-     * 任何改动都要走这里：让统计缓存与「数量排序」视图缓存失效，并标记存档为脏。
-     *
-     * <p>注意<b>不动</b> {@code sortedGeneration}：删格子（取空）与改数量都不会破坏
-     * 基础顺序，只有「新增一种物品」才会（那由 {@link WarehouseStore} 里「新开一格」的几条路单独负责）。
-     * 这样普通的取出/存入不会触发一次无谓的重排。</p>
-     */
-
-    /**
      * 想学的产物分组变了：把预编译的配方树换掉。
      *
      * <p>树与分组表必须<b>始终描述同一份配方本</b>，所以由本子每次改完就调这里，
@@ -921,6 +913,13 @@ public final class VoidWarehouseData extends SavedData {
         return this.recipeBook.byOutput();
     }
 
+    /**
+     * 任何改动都要走这里：让统计缓存与「数量排序」视图缓存失效，并标记存档为脏。
+     *
+     * <p>注意<b>不动</b> {@code sortedGeneration}：删格子（取空）与改数量都不会破坏
+     * 基础顺序，只有「新增一种物品」才会（那由 {@link WarehouseStore} 里「新开一格」的几条路单独负责）。
+     * 这样普通的取出/存入不会触发一次无谓的重排。</p>
+     */
     void markChanged() {
         this.store.invalidateStats();
         this.displayOrder.invalidateAmount();

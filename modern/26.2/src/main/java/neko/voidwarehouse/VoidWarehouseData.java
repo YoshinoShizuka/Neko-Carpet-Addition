@@ -156,7 +156,6 @@ public final class VoidWarehouseData extends SavedData {
 
     // ------------------------------------------------------------------ 状态
 
-
     /**
      * 从存档里读不出来的那些条目的<b>原始 NBT</b>。
      *
@@ -188,9 +187,6 @@ public final class VoidWarehouseData extends SavedData {
      */
     private boolean loadedSuspicious;
 
-
-
-
     /** 数量降序视图的缓存（视图下标 → 展示序号）；任何改动都会把它置空 */
     private int[] amountOrder;
 
@@ -202,6 +198,9 @@ public final class VoidWarehouseData extends SavedData {
 
     /** 取货 / 执行账的实现（见 {@link WithdrawService}）。与 planner 一样，只持有引用。 */
     private final WithdrawService withdrawer = new WithdrawService(this);
+
+    /** 装盒材料账（空盒优先 / 给离库的货预留材料）。见 {@link WarehouseBoxes}。 */
+    private final WarehouseBoxes boxes = new WarehouseBoxes(this);
 
     /**
      * 当前的服务端 tick，由 {@link VoidWarehouseExtension#onTick} 每 tick 写一次。
@@ -658,14 +657,15 @@ public final class VoidWarehouseData extends SavedData {
         this.store.absorb(entry);
     }
 
-
     /** 实现见 {@link WarehouseStore#find}。 */
     Entry find(ItemStack stack) {
         return this.store.find(stack);
     }
 
-
-
+    /** 库存格清单（只读视图，顺序已按创造栏排好）。见 {@link WarehouseStore#entries()}。 */
+    List<Entry> entries() {
+        return this.store.entries();
+    }
 
     // ------------------------------------------------------------------ 排列顺序
 
@@ -674,13 +674,6 @@ public final class VoidWarehouseData extends SavedData {
         this.store.ensureSorted();
     }
 
-
-    /** 实现见 {@link WarehouseStore#invalidateOrder}。 */
-    private void invalidateOrder() {
-        this.store.invalidateOrder();
-    }
-
-
     // ------------------------------------------------------------------ 读
 
     /** 实现见 {@link WarehouseStore#entryCount}。 */
@@ -688,13 +681,10 @@ public final class VoidWarehouseData extends SavedData {
         return this.store.entryCount();
     }
 
-
     /** 实现见 {@link WarehouseStore#totalAmount}。 */
     public BigInteger totalAmount() {
         return this.store.totalAmount();
     }
-
-
 
     /**
      * 仓库页总页数，空仓库也算 1 页。
@@ -712,18 +702,15 @@ public final class VoidWarehouseData extends SavedData {
         return this.store.isEmpty();
     }
 
-
     /** 实现见 {@link WarehouseStore#entryAt}。 */
     public Entry entryAt(int index) {
         return this.store.entryAt(index);
     }
 
-
     /** 实现见 {@link WarehouseStore#displayAt}。 */
     public ItemStack displayAt(int index) {
         return this.store.displayAt(index);
     }
-
 
     // ------------------------------------------------------------------ 写
 
@@ -732,14 +719,10 @@ public final class VoidWarehouseData extends SavedData {
         return this.store.insert(incoming);
     }
 
-
-
-
     /** 实现见 {@link WarehouseStore#restore}。 */
     void restore(ItemStack stack) {
         this.store.restore(stack);
     }
-
 
     // ------------------------------------------------------------------ 扣减 / 增加的两个原语
 
@@ -748,12 +731,10 @@ public final class VoidWarehouseData extends SavedData {
         this.store.consume(entry, amount);
     }
 
-
     /** 实现见 {@link WarehouseStore#produce}。 */
     void produce(Item item, BigInteger amount) {
         this.store.produce(item, amount);
     }
-
 
     // ------------------------------------------------------------------ 按物品查询 / 扣减
 
@@ -762,267 +743,67 @@ public final class VoidWarehouseData extends SavedData {
         return this.store.amountOf(item);
     }
 
-
     /** 实现见 {@link WarehouseStore#amountOfAllVariants}。 */
     public BigInteger amountOfAllVariants(Item item) {
         return this.store.amountOfAllVariants(item);
     }
-
 
     /** 实现见 {@link WarehouseStore#amountExact}。 */
     public BigInteger amountExact(ItemStack sample) {
         return this.store.amountExact(sample);
     }
 
-
     /** 实现见 {@link WarehouseStore#takeItem}。 */
     public boolean takeItem(Item item, int count) {
         return this.store.takeItem(item, count);
     }
 
+    // ------------------------------------------------------------------ 空潜影盒库存（委托）
 
-    // ------------------------------------------------------------------ 空潜影盒库存
-
-    /**
-     * 仓库里现在有多少个<b>空潜影盒</b>（各种颜色都算）。
-     *
-     * <p>空潜影盒是「整盒入库」的（见 {@code unpackShulkerBox}），所以它们各自占一格
-     * （不同颜色各一格）。这里把所有空盒的格子数量累加，用于「装盒时优先用空盒」：
-     * 有空盒就用空盒装，省下潜影壳和箱子。</p>
-     */
+    /** 实现见 {@link WarehouseBoxes#emptyBoxCount}。 */
     public BigInteger emptyBoxCount() {
-        BigInteger total = BigInteger.ZERO;
-        for (Entry entry : this.store.entries()) {
-            if (VoidWarehouseShulker.isEmptyBox(entry.template())) {
-                total = total.add(entry.amount());
-            }
-        }
-        return total;
+        return this.boxes.emptyBoxCount();
     }
 
-    /**
-     * 消耗至多 {@code wanted} 个空潜影盒，返回实际扣掉的个数。
-     *
-     * <p>从各种颜色的空盒格子里依次扣，扣到 0 的格子会被移除。库存不足时扣到没有为止，
-     * 返回实际消耗数（调用方据此决定剩下的盒子需要多少个潜影壳 + 箱子）。</p>
-     */
+    /** 实现见 {@link WarehouseBoxes#takeEmptyBoxes}。 */
     public int takeEmptyBoxes(int wanted) {
-        if (wanted <= 0) {
-            return 0;
-        }
-        int taken = 0;
-        // 反向遍历，边扣边移除是安全的
-        for (int i = this.store.entries().size() - 1; i >= 0 && taken < wanted; i--) {
-            Entry entry = this.store.entries().get(i);
-            if (!VoidWarehouseShulker.isEmptyBox(entry.template())) {
-                continue;
-            }
-            int available = entry.amount().min(BigInteger.valueOf(wanted - taken)).intValue();
-            if (available <= 0) {
-                continue;
-            }
-            this.consume(entry, BigInteger.valueOf(available));
-            taken += available;
-        }
-        if (taken > 0) {
-            this.markChanged();
-        }
-        return taken;
+        return this.boxes.takeEmptyBoxes(wanted);
+    }
+
+    /** 实现见 {@link WarehouseBoxes#planBoxMaterials}。 */
+    public WarehouseBoxes.BoxMaterials planBoxMaterials(long totalBoxes) {
+        return this.boxes.planBoxMaterials(totalBoxes);
     }
 
     /**
-     * 「装 {@code totalBoxes} 个盒子」需要哪些材料。
+     * 材料够不够 —— <b>把「马上要离库的那批货」预留掉之后再算</b>。
      *
-     * <p>= 尽量用<b>仓库里已有的空盒</b>，用完了的那部分才退化成原版配方
-     * （每盒 {@code SHELL_COST} 个潜影壳 + {@code CHEST_COST} 个箱子）。</p>
-     *
-     * <p>两条使用口（界面点击取一盒 / 聊天按数量取货）必须共用这一份算法：
-     * 早期只有「聊天按数量取货」做了空盒优先，界面里点格子却硬要壳 + 箱，
-     * 于是玩家会遇到「同一个操作，在聊天里能取、点格子却说材料不够」的分裂行为。</p>
-     *
-     * @param totalBoxes 这一次一共要几个盒子（含「散货顺手装出来的那个」）
+     * <p>取货口一律用这个重载：目标物本身就是潜影壳 / 箱子时，装进盒子的那批货与材料
+     * 从同一格里出，不预留就会算出「材料够」然后扣不出来。语义见 {@link WarehouseBoxes}。
      */
-    public BoxMaterials planBoxMaterials(long totalBoxes) {
-        BigInteger want = BigInteger.valueOf(Math.max(0L, totalBoxes));
-        BigInteger empty = this.emptyBoxCount().min(want);
-        BigInteger craft = want.subtract(empty);
-        return new BoxMaterials(
-                empty.intValueExact(),
-                craft.multiply(BigInteger.valueOf(VoidWarehouseShulker.SHELL_COST)).intValueExact(),
-                craft.multiply(BigInteger.valueOf(VoidWarehouseShulker.CHEST_COST)).intValueExact());
+    public boolean hasBoxMaterials(WarehouseBoxes.BoxMaterials plan, ItemStack leaving,
+                                   BigInteger leavingCount) {
+        return this.boxes.hasBoxMaterials(plan, leaving, leavingCount);
     }
 
-    /**
-     * 材料账上还剩多少：<b>把「马上就要离库的那批货」先刨掉</b>。
-     *
-     * <p>只对潜影壳 / 箱子有意义 —— 它们既是货、又是装盒的材料。取货口是
-     * 「先验材料 → 取货 → 再扣材料」，所以同一格里的东西不能既当货、又被当成材料余额：
-     * 否则「整盒容量一次取走」会让材料恰好归零，外盒等于白送（见
-     * {@link VoidWarehouseShulker#isBoxPart} 里的那笔账）。</p>
-     *
-     * <p>目标物与 {@code item} 不同时原样返回，所以对普通物品这条路径与不带预留完全一致。</p>
-     */
-    private BigInteger materialStock(Item item, ItemStack leaving, BigInteger leavingCount) {
-        BigInteger have = this.amountOf(item);
-        if (leaving == null || leaving.isEmpty() || !leaving.is(item)
-                || leavingCount == null || leavingCount.signum() <= 0) {
-            return have;
-        }
-        return have.subtract(leavingCount).max(BigInteger.ZERO);
+    /** 实现见 {@link WarehouseBoxes#hasBoxMaterials(WarehouseBoxes.BoxMaterials)}。 */
+    public boolean hasBoxMaterials(WarehouseBoxes.BoxMaterials plan) {
+        return this.boxes.hasBoxMaterials(plan);
     }
 
-    /**
-     * 这些材料够不够 —— <b>把「盒子里要装的那批货」预留掉之后再算</b>。
-     *
-     * <p>与 {@link #hasBoxMaterials(BoxMaterials)} 的差别只在：目标物本身就是潜影壳 / 箱子时，
-     * 材料不能拿「即将离库的那批」来付。其余情况两者完全等价
-     * （{@code leaving} 与材料无关时一个数都不减）。</p>
-     */
-    public boolean hasBoxMaterials(BoxMaterials plan, ItemStack leaving, BigInteger leavingCount) {
-        if (plan == null) {
-            return false;
-        }
-        if (plan.shells() > 0 && this.materialStock(Items.SHULKER_SHELL, leaving, leavingCount)
-                .compareTo(BigInteger.valueOf(plan.shells())) < 0) {
-            return false;
-        }
-        return plan.chests() <= 0
-                || this.materialStock(Items.CHEST, leaving, leavingCount)
-                        .compareTo(BigInteger.valueOf(plan.chests())) >= 0;
-    }
-
-    /**
-     * 现有材料最多能凑出几个盒子，上限 {@code limit}，<b>并且把「盒子里要装的那批货」预留掉</b>。
-     *
-     * <p>为什么不能直接用 {@link #maxBoxesUpTo(long)}：目标物本身就是潜影壳 / 箱子时，
-     * 装进盒子的那批货与材料从同一格里出。{@code min(壳/2, 箱/1)} 会把「马上要装走的壳」
-     * 也算成可用材料，于是算出来的盒数在扣账那一步付不出材料钱（外盒白送）。</p>
-     *
-     * <p>这里用二分：{@code canMakeBoxes(n)} 的可行性随 {@code n} 单调不增
-     * （货越多、要现做的盒子也越多，两头都在吃同一批库存），所以上界取
-     * {@link #maxBoxesUpTo(long)} 之后二分不会漏解。</p>
-     */
+    /** 实现见 {@link WarehouseBoxes#maxBoxesUpTo(long, ItemStack)}。 */
     public long maxBoxesUpTo(long limit, ItemStack sample) {
-        if (limit <= 0) {
-            return 0L;
-        }
-        long lo = 0L;
-        long hi = this.maxBoxesUpTo(limit);
-        while (lo < hi) {
-            long mid = (lo + hi + 1) >>> 1;
-            if (this.canMakeBoxes(mid, sample)) {
-                lo = mid;
-            } else {
-                hi = mid - 1;
-            }
-        }
-        return lo;
+        return this.boxes.maxBoxesUpTo(limit, sample);
     }
 
-    /** {@link #maxBoxesUpTo(long, ItemStack)} 的判据：{@code boxes} 盒连同货一起，材料够不够 */
-    private boolean canMakeBoxes(long boxes, ItemStack sample) {
-        if (boxes <= 0) {
-            return true;
-        }
-        if (sample == null || sample.isEmpty()) {
-            return false;
-        }
-        long capacity = VoidWarehouseShulker.capacity(sample);
-        if (capacity <= 0 || boxes > Long.MAX_VALUE / capacity) {
-            return false;
-        }
-        BigInteger goods = BigInteger.valueOf(boxes * capacity);
-        long empty = this.emptyBoxCount().min(BigInteger.valueOf(boxes)).longValue();
-        long craft = boxes - empty;
-        return this.materialStock(Items.SHULKER_SHELL, sample, goods)
-                        .compareTo(BigInteger.valueOf(craft * VoidWarehouseShulker.SHELL_COST)) >= 0
-                && this.materialStock(Items.CHEST, sample, goods)
-                        .compareTo(BigInteger.valueOf(craft * VoidWarehouseShulker.CHEST_COST)) >= 0;
-    }
-
-    /**
-     * 现有材料最多能凑出几个盒子（<b>空盒 + 用壳/箱现做的</b>），上限 {@code limit}。
-     *
-     * <p>给「Ctrl+Alt+左键 填满背包」用：那条路要先把「能装几盒」算出来再决定取多少，
-     * 而不是像「按数量取货」那样先定数量再验材料 —— 后者在材料不够时会整单取消，
-     * 但「填满」没有「玩家要了多少」这个前提，取消是不合适的（见
-     * {@code VoidWarehouseWithdraw#fill}）。</p>
-     *
-     * <p>算法与 {@link #planBoxMaterials} 必须一致：先吃空盒，不够的每盒 2 壳 + 1 箱。
-     * 所以这里的可现做数 = {@code min(壳 / 2, 箱 / 1)}，与那边逐项乘回去等价。</p>
-     *
-     * <p>⚠️ 这个重载<b>不做预留</b>，只当上界用。真要拿去决定「给几盒」请用
-     * {@link #maxBoxesUpTo(long, ItemStack)}。</p>
-     */
+    /** 实现见 {@link WarehouseBoxes#maxBoxesUpTo(long)}。 */
     public long maxBoxesUpTo(long limit) {
-        if (limit <= 0) {
-            return 0L;
-        }
-        BigInteger empty = this.emptyBoxCount();
-        BigInteger craftable = this.amountOf(Items.SHULKER_SHELL)
-                .divide(BigInteger.valueOf(VoidWarehouseShulker.SHELL_COST))
-                .min(this.amountOf(Items.CHEST)
-                        .divide(BigInteger.valueOf(VoidWarehouseShulker.CHEST_COST)));
-        return empty.add(craftable).min(BigInteger.valueOf(limit)).longValue();
+        return this.boxes.maxBoxesUpTo(limit);
     }
 
-    /**
-     * 这些材料的库存够不够。
-     *
-     * <p>只在 {@code plan} 里「需要现合成」的那些盒子对应的壳 / 箱上做校验 ——
-     * 空盒能吃下的部分不需要再看壳 + 箱。</p>
-     */
-    public boolean hasBoxMaterials(BoxMaterials plan) {
-        if (plan.shells() > 0 && this.amountOf(Items.SHULKER_SHELL)
-                .compareTo(BigInteger.valueOf(plan.shells())) < 0) {
-            return false;
-        }
-        return plan.chests() <= 0
-                || this.amountOf(Items.CHEST).compareTo(BigInteger.valueOf(plan.chests())) >= 0;
-    }
-
-    /**
-     * 按 {@link #planBoxMaterials} 的结果扣账。
-     *
-     * <h2>为什么「少扣了」可以补壳箱，而不能当成没发生</h2>
-     * <p>原先这里少扣几个空盒就默默少扣了，调用方也不看返回值，注释还写着「那部分材料
-     * 本来就不该花出去」。这个说法只在「空盒被别人抢走」时成立，一旦差额来自
-     * <b>同一笔操作的取货</b>（目标格本身就是空盒格时 {@code take()} 会先把这一格取空），
-     * 就变成「外盒白送一个」—— 送回仓库拆出 2 壳 + 1 箱，来回几轮就能无限刷盒子
-     * （2026-11 事故，根因已由 {@link VoidWarehouseShulker#isBoxable} 堵掉）。</p>
-     *
-     * <p>所以这里不再「少扣就算」，而是<b>把差额换算成原版配方补扣</b>
-     * （每缺 1 个空盒补 2 潜影壳 + 1 箱子）：账永远是平的，差额只可能表现为
-     * 「玩家多花了壳箱」而不是「凭空多出一个盒子」。真补不上时留一条 WARN ——
-     * 那是异常路径，必须能在日志里看见。</p>
-     *
-     * @return 实际扣掉的空盒数量（正常等于 {@code plan.emptyBoxes()}）
-     */
-    public int consumeBoxMaterials(BoxMaterials plan) {
-        int taken = plan.emptyBoxes() > 0 ? this.takeEmptyBoxes(plan.emptyBoxes()) : 0;
-        int shortfall = plan.emptyBoxes() - taken;
-        int shells = plan.shells();
-        int chests = plan.chests();
-        if (shortfall > 0) {
-            // 空盒没扣够 → 按原版配方把差额换算成壳 + 箱，绝不让外盒变成免费的
-            shells += shortfall * VoidWarehouseShulker.SHELL_COST;
-            chests += shortfall * VoidWarehouseShulker.CHEST_COST;
-            LOGGER.warn("装盒材料少了 {} 个空盒可扣，按原版配方改用 {} 潜影壳 + {} 箱子补扣（"
-                            + "若这条日志反复出现，说明取货路径与空盒材料共用了同一格）",
-                    shortfall, shortfall * VoidWarehouseShulker.SHELL_COST,
-                    shortfall * VoidWarehouseShulker.CHEST_COST);
-        }
-        if (shells > 0 && !this.takeItem(Items.SHULKER_SHELL, shells)) {
-            LOGGER.warn("潜影壳不足，{} 个未能扣掉（仓库账目会少扣这点材料）", shells);
-        }
-        if (chests > 0 && !this.takeItem(Items.CHEST, chests)) {
-            LOGGER.warn("箱子不足，{} 个未能扣掉（仓库账目会少扣这点材料）", chests);
-        }
-        return taken;
-    }
-
-    /** 一次「装盒」操作的材料账：几个用空盒、剩下要多少潜影壳 / 箱子 */
-    public record BoxMaterials(int emptyBoxes, int shells, int chests) {
+    /** 实现见 {@link WarehouseBoxes#consumeBoxMaterials}。 */
+    public int consumeBoxMaterials(WarehouseBoxes.BoxMaterials plan) {
+        return this.boxes.consumeBoxMaterials(plan);
     }
 
     // ------------------------------------------------------------------ 9 合 1 兑换
@@ -1370,42 +1151,35 @@ public final class VoidWarehouseData extends SavedData {
         return WarehouseStore.isStorable(stack);
     }
 
-
     /** 实现见 {@link WarehouseStore#isInsertable}。 */
     public static boolean isInsertable(ItemStack stack) {
         return WarehouseStore.isInsertable(stack);
     }
-
 
     /** 实现见 {@link WarehouseStore#take}。 */
     public int take(int index, int wanted) {
         return this.store.take(index, wanted);
     }
 
-
     /** 实现见 {@link WarehouseStore#takeEntry}。 */
     public int takeEntry(Entry entry, int wanted) {
         return this.store.takeEntry(entry, wanted);
     }
-
 
     /** 实现见 {@link WarehouseStore#takeExact}。 */
     public int takeExact(ItemStack sample, int wanted) {
         return this.store.takeExact(sample, wanted);
     }
 
-
     /** 实现见 {@link WarehouseStore#takeStack}。 */
     public ItemStack takeStack(ItemStack sample, int wanted) {
         return this.store.takeStack(sample, wanted);
     }
 
-
     /** 实现见 {@link WarehouseStore#clearContent}。 */
     public void clearContent() {
         this.store.clearContent();
     }
-
 
     // ------------------------------------------------------------------ 载入指纹
 
@@ -1444,13 +1218,6 @@ public final class VoidWarehouseData extends SavedData {
     }
 
     /**
-     * 任何改动都要走这里：让统计缓存与「数量排序」视图缓存失效，并标记存档为脏。
-     *
-     * <p>注意<b>不动</b> {@code sortedGeneration}：删格子（取空）与改数量都不会破坏
-     * 基础顺序，只有「新增一种物品」才会（那由 {@link #invalidateOrder()} 单独负责）。
-     * 这样普通的取出/存入不会触发一次无谓的重排。</p>
-     */
-    /**
      * 库存里有一件物品的账动了（{@link WarehouseStore} 的原语回调这里）。
      *
      * <p>只记「哪些产物受影响」，具体重算合并到下一次读 —— 见 {@link ExchangePlanner}。</p>
@@ -1474,6 +1241,13 @@ public final class VoidWarehouseData extends SavedData {
         this.planner.bustCraftCache();
     }
 
+    /**
+     * 任何改动都要走这里：让统计缓存与「数量排序」视图缓存失效，并标记存档为脏。
+     *
+     * <p>注意<b>不动</b> {@code sortedGeneration}：删格子（取空）与改数量都不会破坏
+     * 基础顺序，只有「新增一种物品」才会（那由 {@link WarehouseStore} 里「新开一格」的几条路单独负责）。
+     * 这样普通的取出/存入不会触发一次无谓的重排。</p>
+     */
     void markChanged() {
         this.store.invalidateStats();
         this.amountOrder = null;

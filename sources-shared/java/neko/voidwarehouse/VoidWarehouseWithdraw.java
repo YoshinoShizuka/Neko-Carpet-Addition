@@ -363,7 +363,7 @@ public final class VoidWarehouseWithdraw {
         //    合成页这一格<b>一件成品都不动</b>，要预留的自然是 0。
         BigInteger leaving = forceCraft ? BigInteger.ZERO
                 : (exchange == null ? want : data.amountExact(sample).min(want));
-        VoidWarehouseData.BoxMaterials plan = data.planBoxMaterials(totalBoxes);
+        WarehouseBoxes.BoxMaterials plan = data.planBoxMaterials(totalBoxes);
         if (!data.hasBoxMaterials(plan, sample, leaving)) {
             player.sendSystemMessage(msgNoParts(en));
             return;

@@ -786,9 +786,9 @@ public class VoidWarehouseMenu extends ChestMenu {
         }
 
         // ② 盒子材料够不够？—— 优先消耗仓库里现成的空潜影盒，不够的那些才动用潜影壳 + 箱子。
-        //    必须与「聊天按数量取货」用同一份算法（VoidWarehouseData.planBoxMaterials），
+        //    必须与「聊天按数量取货」用同一份算法（WarehouseBoxes.planBoxMaterials），
         //    否则玩家会遇到「库里有空盒，却在界面里被要求补潜影壳」的分裂行为。
-        VoidWarehouseData.BoxMaterials plan = this.data.planBoxMaterials(1);
+        WarehouseBoxes.BoxMaterials plan = this.data.planBoxMaterials(1);
         // 🔴 目标物本身就是盒子材料（潜影壳 / 箱子）：这一盒的成本只能从那批货<b>之外</b>出。
         //    所以先把要交出去的量收一点、留够 plan 里的壳 / 箱 —— 否则取走整整一盒容量之后
         //    仓库里那 2 壳 + 1 箱恰好归零，consumeBoxMaterials 只留一条 WARN，

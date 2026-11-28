@@ -185,7 +185,7 @@ public final class VoidWarehouse {
         return diskItemCount;
     }
 
-    /** 与 {@link VoidWarehouseData#CODEC} 里 {@code items} 字段同名，这里只用来数条数 */
+    /** 与 {@link WarehouseCodec#CODEC} 里 {@code items} 字段同名，这里只用来数条数 */
     private static final String ITEMS_KEY = "items";
     /** 存档文件的固定外层字段：{@code {DataVersion:int, data:{...}}} */
     private static final String DATA_KEY = "data";

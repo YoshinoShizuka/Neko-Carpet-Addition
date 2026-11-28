@@ -388,7 +388,7 @@ final class ExchangePlanner {
      */
     private Map<String, java.util.Set<String>> craftDeps = new java.util.LinkedHashMap<>();
 
-    /** {@link #craftOffers} / {@link #craftDeps} 是按哪一版配方本算出来的（与 {@code data.recipeGeneration} 对照） */
+    /** {@link #craftOffers} / {@link #craftDeps} 是按哪一版配方本算出来的（与 {@code data.recipeGeneration()} 对照） */
     private int craftCacheGeneration = -1;
 
     /**
@@ -514,7 +514,7 @@ final class ExchangePlanner {
      * 合成一个「只要变了就整体清空」的指纹，漏清的可能性从「三处」降成「一处」。</p>
      */
     private int virtualEntrySignature() {
-        int signature = this.data.recipeGeneration << 2;
+        int signature = this.data.recipeGeneration() << 2;
         if (VoidWarehouseSettings.voidWarehouse) {
             if (VoidWarehouseSettings.voidWarehouseExchange) {
                 signature |= 1;
@@ -735,7 +735,7 @@ final class ExchangePlanner {
      * 与数量无关，库存怎么变都不会改变依赖关系。</p>
      */
     private void rebuildCraftCache() {
-        if (this.craftCacheGeneration != this.data.recipeGeneration) {
+        if (this.craftCacheGeneration != this.data.recipeGeneration()) {
             this.craftDeps = this.buildCraftDeps();
             this.craftOffers = new java.util.LinkedHashMap<>(Math.max(16, this.craftDeps.size() * 2));
             // 一次取好整棵树的库存，全部产物共用 —— 这是本版最实的一笔：
@@ -775,7 +775,7 @@ final class ExchangePlanner {
         }
         // 三个分支共用这一处收口：中途抛异常时 generation 不会前进、脏集合也不会被清掉，
         // 下一次自然是整批重来 —— 失败方向必须是「多算」而不是「少算」。
-        this.craftCacheGeneration = this.data.recipeGeneration;
+        this.craftCacheGeneration = this.data.recipeGeneration();
         this.craftCacheBusted = false;
         this.changedItems.clear();
     }
@@ -790,11 +790,11 @@ final class ExchangePlanner {
     private Map<String, java.util.Set<String>> buildCraftDeps() {
         Map<String, java.util.Set<String>> deps = new java.util.LinkedHashMap<>();
         for (Map.Entry<String, List<VoidWarehouseRecipes.Recipe>> group
-                : this.data.recipesByOutput.entrySet()) {
+                : this.data.recipesByOutput().entrySet()) {
             java.util.Set<String> items = new java.util.HashSet<>();
             items.add(group.getKey());
             for (VoidWarehouseRecipes.Recipe recipe : group.getValue()) {
-                items.addAll(VoidWarehouseRecipes.stockClosure(recipe, this.data.recipesByOutput,
+                items.addAll(VoidWarehouseRecipes.stockClosure(recipe, this.data.recipesByOutput(),
                         key -> BigInteger.ZERO).keySet());
             }
             deps.put(group.getKey(), items);

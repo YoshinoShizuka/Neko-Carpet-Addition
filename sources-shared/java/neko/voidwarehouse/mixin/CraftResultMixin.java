@@ -1,6 +1,7 @@
 package neko.voidwarehouse.mixin;
 
 import neko.voidwarehouse.VoidWarehouse;
+import neko.voidwarehouse.LearnedRecipes;
 import neko.voidwarehouse.VoidWarehouseData;
 import neko.voidwarehouse.VoidWarehouseRecipeBook;
 import neko.voidwarehouse.VoidWarehouseRecipeNotice;
@@ -130,7 +131,7 @@ public abstract class CraftResultMixin {
             // ⚠️ 用 learnCapturingOthers 而不是自己写「先 recipesFor 再 learn」：
             // 那个先后顺序写反了不会报错，只会让提示多列一条自己。固化进数据层之后
             // 自检能直接断言「交出来的 othersBefore 里没有刚学的那条」。
-            VoidWarehouseData.LearnOutcome outcome = data.learnCapturingOthers(recipe);
+            LearnedRecipes.LearnOutcome outcome = data.learnCapturingOthers(recipe);
             // 提示在这里发，不塞进数据层：数据层的定位是纯状态，一旦它自己去
             // sendSystemMessage 就绑死了「必须有真玩家」这个前提（自检跑不了、
             // 打印机那种无人路径也没法复用）。同 PrinterRestockNetwork 的分层规矩。

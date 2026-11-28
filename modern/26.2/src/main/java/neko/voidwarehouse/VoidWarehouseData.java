@@ -222,61 +222,8 @@ public final class VoidWarehouseData extends SavedData {
      */
     private int[] unifiedOrder;
 
-    /**
-     * 配方本：一条配方 = 一行文本（{@link VoidWarehouseRecipes#encode}）。
-     *
-     * <p>用 {@link java.util.LinkedHashSet} 而不是 {@code List}：<b>文本本身就是这一条配方的标识</b>
-     * （见 {@link VoidWarehouseRecipes.Recipe#recipeId()}），所以「去重」和「存储」是同一件事，
-     * 不需要额外维护一份键。保序是为了「同一件物品有多条配方时，先试先学到的那条」——
-     * 顺序稳定，算出来的账才稳定。</p>
-     *
-     * <p>这是全服共用的一份（见 {@link VoidWarehouseSettings#voidWarehouseCraft} 的注释）。</p>
-     */
-    private final java.util.LinkedHashSet<String> recipeTexts = new java.util.LinkedHashSet<>();
-
-    /** {@link #recipeTexts} 解码后的对象形式（派生缓存，任何增删都整体重建） */
-    private List<VoidWarehouseRecipes.Recipe> recipes = List.of();
-
-    /** 产物 id → 该产物的所有已学配方（派生缓存，与 {@link #recipes} 同步重建） */
-    Map<String, List<VoidWarehouseRecipes.Recipe>> recipesByOutput = Map.of();
-
-    /**
-     * 与 {@code craftTree} 配套的模拟草稿纸（数组长度必须与树一致，配方本换版时一起重建）。
-     *
-     * <p>它让 866 条候选配方的「能做几个」共用同一批数组，省掉每条六组「与树同长」的
-     * 分配与清零 —— 实测占这条路总耗时的 11%。详见 {@link VoidWarehouseRecipes.Scratch}。</p>
-     */
-    /**
-     * 配方本被改过几次。数字一变，{@code offers} 与 {@link #unifiedOrder} 就整体作废。
-     *
-     * <p>为什么不复用 {@link #markChanged()}：那条路会连带 {@code setDirty()} 与统计缓存，
-     * 语义是「库存变了」；配方本变了但库存没变，用同一个开关会让「学一条配方」看起来
-     * 像一次库存改动。分开记更省事，也更好解释。</p>
-     */
-    int recipeGeneration;
-
-    /**
-     * {@link #recipeOutputs()} 的缓存。
-     *
-     * <p>与 {@link #recipeOrdered()} 一样按 {@link #recipeGeneration} 作废 ——
-     * 两个都是「配方本的纯函数」，配方本一变就必须重算，但不必每问一次都重算。</p>
-     */
-    private List<String> recipeOutputsCache = List.of();
-    private int recipeOutputsGeneration = -1;
-
-    /** {@link #recipeOrdered()} 的缓存：浏览分页要的那个「产物 → recipeId」全序 */
-    private List<VoidWarehouseRecipes.Recipe> recipeOrderCache = List.of();
-    private int recipeOrderGeneration = -1;
-
-    /**
-     * 「配方本满了」的告警打过了吗。
-     *
-     * <p>满本是一个<b>持续状态</b>，不是一次事件：玩家之后每合成一次都会再撞到一次上限。
-     * 每撞一次打一条日志会把 latest.log 刷爆，所以只报第一次。
-     * 这一条告警本身也是补的旧漏 —— 以前撞上限是彻底静默的，玩家只会觉得
-     * 「怎么合成过它还是不能从仓库取」。</p>
-     */
-    private boolean capWarned;
+    /** 配方本（学 / 忘 / 查 / 浏览序）。见 {@link LearnedRecipes}。 */
+    private final LearnedRecipes recipeBook = new LearnedRecipes(this);
 
     public VoidWarehouseData() {
     }
@@ -307,12 +254,7 @@ public final class VoidWarehouseData extends SavedData {
         // 回填时用的是<b>解码后的规范文本</b>而不是原始行 —— 于是坏行当场丢掉，
         // 不会再出现「数得出 5 条、实际只有 4 条能用」这种幽灵计数。
         if (recipeLines != null && !recipeLines.isEmpty()) {
-            this.recipes = List.copyOf(VoidWarehouseRecipes.decodeAll(recipeLines));
-            for (VoidWarehouseRecipes.Recipe recipe : this.recipes) {
-                this.recipeTexts.add(recipe.recipeId());
-            }
-            this.recipesByOutput = VoidWarehouseRecipes.byOutput(this.recipes);
-            this.planner.rebuildTree(this.recipesByOutput);
+            this.recipeBook.load(recipeLines);
         }
         // 这里不排序：载入进来的顺序可能是旧文件的乱序，但第一次读之前
         // ensureSorted() 一定会把它整成创造栏顺序（见 WarehouseStore 里 sortedGeneration 的初值 -1）。
@@ -341,14 +283,6 @@ public final class VoidWarehouseData extends SavedData {
         return lines;
     }
 
-    /** 把 {@link #recipeTexts} 重新解成对象与分组（学一条、读档各调一次；条数很少，代价可忽略） */
-    private void rebuildRecipes() {
-        this.recipes = List.copyOf(VoidWarehouseRecipes.decodeAll(this.recipeTexts));
-        this.recipesByOutput = VoidWarehouseRecipes.byOutput(this.recipes);
-        // 树跟着分组表一起重建：两者必须始终描述同一份配方本，分开重建迟早会错一拍。
-        this.planner.rebuildTree(this.recipesByOutput);
-    }
-
     /**
      * 配方本在存档里怎么写的（{@link WarehouseCodec#CODEC} 的 getter）：<b>一条一个元素</b>。
      *
@@ -356,10 +290,7 @@ public final class VoidWarehouseData extends SavedData {
      * 存档更干净，也省得区分「从没学过」和「学了又清空」。</p>
      */
     Optional<List<String>> recipeTextsLines() {
-        if (this.recipeTexts.isEmpty()) {
-            return Optional.empty();
-        }
-        return Optional.of(List.copyOf(this.recipeTexts));
+        return this.recipeBook.textsLines();
     }
 
     // ------------------------------------------------------------------ 配方本
@@ -374,271 +305,83 @@ public final class VoidWarehouseData extends SavedData {
         return VoidWarehouseSettings.voidWarehouse && VoidWarehouseSettings.voidWarehouseCraft;
     }
 
-    /**
-     * {@link #learnWithResult} 的四种结局。
-     *
-     * <h2>为什么非得是枚举</h2>
-     * <p>{@link #learn} 只回一个 {@code boolean}，可 {@code false} 藏着<b>三种完全不同的原因</b>：
-     * 规则没开、这条已经记过、本子满了。玩家该看到的东西也完全不同 ——
-     * 规则没开该<b>彻底静默</b>（他压根没打算用这个功能），重复不该打扰（合成本来就是重复动作），
-     * 只有「满了」必须说一声：不说的话玩家以为记住了，等到要用的时候才发现界面里压根没这一格，
-     * 而那时候他已经想不起来是哪一次合成没记上。</p>
-     *
-     * <p>三件事挤在一个 {@code false} 里，调用方就只能猜。所以多开一条能说清的路，
-     * 旧的 {@link #learn} 保留原语义（{@code == LEARNED}），既有调用点一行不用改。</p>
-     */
-    public enum LearnResult {
-        /** 新记下一条 */
-        LEARNED,
-        /** 这条已经在配方本里（重复合成是常态，不该每合一次都写盘） */
-        DUPLICATE,
-        /** 配方本已满，这条没记 */
-        FULL,
-        /** 规则没开，什么都没做 */
-        DISABLED
-    }
+    // ------------------------------------------------------------------ 配方本查询（委托）
 
-    /**
-     * 记下一条配方（玩家刚刚在合成台上真的做出来的那一条）。
-     *
-     * <p>规则没开时<b>直接返回 {@code false} 且什么都不做</b> —— 关着的规则不该悄悄
-     * 往存档里长东西。同一个道理，配方本满了也不再记（见
-     * {@link VoidWarehouseRecipeBook#MAX_RECIPES}）。</p>
-     *
-     * <p>返回 {@code true} 表示这是一条<b>新</b>配方；已经记过的返回 {@code false}
-     * （重复合成同一件东西是常态，不该每合一次都写一次盘）。</p>
-     *
-     * <p><b>需要知道「为什么没记住」时用 {@link #learnWithResult}</b> ——
-     * 这个布尔版分不出「重复」和「满了」。</p>
-     */
+    /** 记下一条配方（{@code false} 分不出「重复」和「满了」，要分就用下一个）。实现见 {@link LearnedRecipes#learn}。 */
     public boolean learn(VoidWarehouseRecipes.Recipe recipe) {
-        return this.learnWithResult(recipe) == LearnResult.LEARNED;
+        return this.recipeBook.learn(recipe);
     }
 
-    /**
-     * 同 {@link #learn}，但把结局说清楚（见 {@link LearnResult}）。
-     *
-     * <p>落盘、重建、缓存失效这套动作与旧版逐字节相同，唯一区别是返回值更细 ——
-     * 所以这是一次<b>纯增量</b>改动，不改任何既有行为。</p>
-     */
-    public LearnResult learnWithResult(VoidWarehouseRecipes.Recipe recipe) {
-        if (!craftEnabled() || recipe == null) {
-            return LearnResult.DISABLED;
-        }
-        if (this.recipeTexts.contains(recipe.recipeId())) {
-            return LearnResult.DUPLICATE;
-        }
-        if (this.recipeTexts.size() >= VoidWarehouseRecipeBook.MAX_RECIPES) {
-            if (!this.capWarned) {
-                this.capWarned = true;
-                LOGGER.warn("虚空仓库配方本已满（上限 {} 条），新配方不再记录。"
-                                + "现有 {} 条仍可正常用；要记更多请调大 VoidWarehouseRecipeBook.MAX_RECIPES",
-                        VoidWarehouseRecipeBook.MAX_RECIPES, this.recipeTexts.size());
-            }
-            return LearnResult.FULL;
-        }
-        this.recipeTexts.add(recipe.recipeId());
-        this.rebuildRecipes();
-        this.recipeGeneration++;
-        // 新配方可能多出一格「可合成」虚拟条目 → 展示序与条目缓存都要重算
-        this.planner.invalidateOffers();
-        this.unifiedOrder = null;
-        this.amountOrder = null;
-        this.setDirty();
-        return LearnResult.LEARNED;
+    /** 同 {@link #learn}，但把结局说清楚。实现见 {@link LearnedRecipes#learnWithResult}。 */
+    public LearnedRecipes.LearnResult learnWithResult(VoidWarehouseRecipes.Recipe recipe) {
+        return this.recipeBook.learnWithResult(recipe);
     }
 
-    /** 配方本满了吗（聊天提示与界面都用它，别各写一份 {@code size() >= MAX}） */
+    /** 配方本满了吗。实现见 {@link LearnedRecipes#recipeBookFull}。 */
     public boolean recipeBookFull() {
-        return this.recipeTexts.size() >= VoidWarehouseRecipeBook.MAX_RECIPES;
+        return this.recipeBook.recipeBookFull();
     }
 
-    /** 配方本现在用掉多少条（提示里要报「已用 N / 上限」） */
+    /** 配方本现在用掉多少条（含解码失败的残行）。实现见 {@link LearnedRecipes#recipeBookUsed}。 */
     public int recipeBookUsed() {
-        return this.recipeTexts.size();
+        return this.recipeBook.recipeBookUsed();
     }
 
-    /**
-     * 这条配方是不是<b>已经在</b>配方本里（只查，不改任何东西）。
-     *
-     * <p>「合成后要不要问一句」必须靠它判断，而<b>不能</b>先调 {@link #learnWithResult}
-     * 再读返回值 —— 那时候已经学进去了，问也晚了。三种情况靠它分流：
-     * 已记过（走「早就记过」那条提示）、已满（走「满了」）、其余才提问。</p>
-     */
+    /** 这条配方是不是已经在配方本里（只查不改）。实现见 {@link LearnedRecipes#knows}。 */
     public boolean knows(VoidWarehouseRecipes.Recipe recipe) {
-        return recipe != null && this.recipeTexts.contains(recipe.recipeId());
+        return this.recipeBook.knows(recipe);
     }
 
-    /**
-     * 同一个产物已经记下的配方，<b>按 {@code recipeId} 排序</b>。
-     *
-     * <p>排序不是为了好看：提示里只列前几条，顺序不稳的话同一件事两次提示会列出不同的配方，
-     * 玩家会以为配方本自己变了。{@code recipeId} 由配方内容算出（见
-     * {@link VoidWarehouseRecipes.Recipe}），天然稳定。</p>
-     *
-     * <p>⚠️ 调用方要在 {@link #learnWithResult} <b>之前</b>取：learn 之后新配方已经进本子，
-     * 再取就会把它自己列进「已有配方」，提示里出现「木棍还能这样合：…木棍」这种自指。</p>
-     */
+    /** 同一产物已记下的配方，按 {@code recipeId} 排序。实现见 {@link LearnedRecipes#recipesFor}。 */
     public List<VoidWarehouseRecipes.Recipe> recipesFor(String outputId) {
-        if (outputId == null) {
-            return List.of();
-        }
-        List<VoidWarehouseRecipes.Recipe> list = this.recipesByOutput.get(outputId);
-        if (list == null || list.isEmpty()) {
-            return List.of();
-        }
-        List<VoidWarehouseRecipes.Recipe> sorted = new ArrayList<>(list);
-        sorted.sort(java.util.Comparator.comparing(VoidWarehouseRecipes.Recipe::recipeId));
-        return sorted;
+        return this.recipeBook.recipesFor(outputId);
     }
 
-    /**
-     * {@link #learnCapturingOthers} 的结果：结局 + <b>学之前</b>同产物已经有哪些配方。
-     *
-     * @param result       这次学的结果
-     * @param othersBefore 调 {@link #learnWithResult} <b>之前</b>取的 {@link #recipesFor}，
-     *                     所以里面<b>一定不含刚学进去的这一条</b>
-     */
-    public record LearnOutcome(LearnResult result, List<VoidWarehouseRecipes.Recipe> othersBefore) {
-        public LearnOutcome {
-            othersBefore = List.copyOf(othersBefore);
-        }
+    /** 学一条，同时交出「学之前同产物还有哪些配方」。实现见 {@link LearnedRecipes#learnCapturingOthers}。 */
+    public LearnedRecipes.LearnOutcome learnCapturingOthers(VoidWarehouseRecipes.Recipe recipe) {
+        return this.recipeBook.learnCapturingOthers(recipe);
     }
 
-    /**
-     * 学一条，同时把「学之前同产物还有哪些配方」一起交出来。
-     *
-     * <h2>为什么把这两步并成一个方法</h2>
-     * <p>聊天提示要列出「木棍还能这样合：2 橡木木板 → 4 木棍」，而这份列表<b>必须在
-     * {@link #learnWithResult} 之前取</b>：learn 之后新配方已经进了本子，再取就会把它自己
-     * 算进「已有」，提示里出现「木棍还能这样合：…木棍」这种自己配自己的句子。</p>
-     *
-     * <p>这个先后顺序是整件事里最容易写反的一处，<b>而且写反了不会报错</b>，只是提示多一条。
-     * 留在调用方（{@code CraftResultMixin}）里两行代码的话，自检够不着 —— 那要真玩家。
-     * 固化成一个方法之后，「反了没有」就变成一条能断言的返回值。</p>
-     */
-    public LearnOutcome learnCapturingOthers(VoidWarehouseRecipes.Recipe recipe) {
-        if (recipe == null) {
-            return new LearnOutcome(LearnResult.DISABLED, List.of());
-        }
-        // ⚠️ 这两行的顺序就是全部要点：先取「已有」，再学。
-        List<VoidWarehouseRecipes.Recipe> othersBefore = this.recipesFor(recipe.output());
-        LearnResult result = this.learnWithResult(recipe);
-        return new LearnOutcome(result, othersBefore);
-    }
-
-    /** 配方本里现在有几条<b>能用的</b>（自检与界面提示用；读不出来的那种不算，见构造函数） */
+    /** 配方本里现在有几条<b>能用的</b>。实现见 {@link LearnedRecipes#learnedRecipeCount}。 */
     public int learnedRecipeCount() {
-        return this.recipes.size();
+        return this.recipeBook.learnedRecipeCount();
     }
 
-    /** 这个产物有没有已学会的配方（界面判断「这一格该不该显示成可合成」用） */
+    /** 这个产物有没有已学会的配方。实现见 {@link LearnedRecipes#hasRecipeFor}。 */
     public boolean hasRecipeFor(String itemId) {
-        return itemId != null && this.recipesByOutput.containsKey(itemId);
+        return this.recipeBook.hasRecipeFor(itemId);
     }
 
-    // ------------------------------------------------------------------ 配方本浏览 / 删除
+    // ------------------------------------------------------------------ 配方本浏览 / 删除（委托）
 
-    /**
-     * 配方本被改过几次：学一条 +1、删一条 +1。
-     *
-     * <p>客户端拿它当缓存键 —— 数字一变，正在看的那一页就该重取。
-     * 服务端内部也用同一个数给下面两个派生缓存作废。</p>
-     */
+    /** 配方本被改过几次（客户端拿它当缓存键）。实现见 {@link LearnedRecipes#recipeGeneration}。 */
     public int recipeGeneration() {
-        return this.recipeGeneration;
+        return this.recipeBook.recipeGeneration();
     }
 
-    /**
-     * 可浏览的配方快照：<b>解码成功</b>的那些，顺序 = 学习序。
-     *
-     * <p>返回的是内部那份不可变列表，别改它。它与 {@link #recipeBookUsed()} 的区别：
-     * 这个数不含「解码失败的残行」，那个含 —— 界面上「共 N 条」用这个，
-     * 「已用 N / 2048」用那个。</p>
-     */
+    /** 可浏览的配方快照（顺序 = 学习序）。实现见 {@link LearnedRecipes#recipeSnapshot}。 */
     public List<VoidWarehouseRecipes.Recipe> recipeSnapshot() {
-        return this.recipes;
+        return this.recipeBook.recipeSnapshot();
     }
 
-    /**
-     * 按「产物 id → recipeId」定死的全序（浏览分页用）。
-     *
-     * <p>两个键都是<b>内容派生</b>的，不随插入顺序漂移，所以「第 2 页」在两次查询之间
-     * 指的是同一批条目 —— 这正是分页能成立的前提。按 {@link #recipeGeneration} 缓存，
-     * 配方本一变就重排（2048 条排序在微秒级，但没必要每问一页都排一次）。</p>
-     */
+    /** 按「产物 id → recipeId」定死的全序（浏览分页用）。实现见 {@link LearnedRecipes#recipeOrdered}。 */
     public List<VoidWarehouseRecipes.Recipe> recipeOrdered() {
-        if (this.recipeOrderGeneration == this.recipeGeneration) {
-            return this.recipeOrderCache;
-        }
-        List<VoidWarehouseRecipes.Recipe> sorted = new ArrayList<>(this.recipes);
-        sorted.sort(Comparator.comparing(VoidWarehouseRecipes.Recipe::output)
-                .thenComparing(VoidWarehouseRecipes.Recipe::recipeId));
-        this.recipeOrderCache = List.copyOf(sorted);
-        this.recipeOrderGeneration = this.recipeGeneration;
-        return this.recipeOrderCache;
+        return this.recipeBook.recipeOrdered();
     }
 
-    /** 本子里出现过的产物 id，去重后按字典序（索引包用；同样按代缓存） */
+    /** 本子里出现过的产物 id，去重后按字典序。实现见 {@link LearnedRecipes#recipeOutputs}。 */
     public List<String> recipeOutputs() {
-        if (this.recipeOutputsGeneration == this.recipeGeneration) {
-            return this.recipeOutputsCache;
-        }
-        java.util.TreeSet<String> outputs = new java.util.TreeSet<>();
-        for (VoidWarehouseRecipes.Recipe recipe : this.recipes) {
-            outputs.add(recipe.output());
-        }
-        this.recipeOutputsCache = List.copyOf(outputs);
-        this.recipeOutputsGeneration = this.recipeGeneration;
-        return this.recipeOutputsCache;
+        return this.recipeBook.recipeOutputs();
     }
 
-    /** 这条 id 现在还在本子里吗（删除前逐条校验用；只查不改） */
+    /** 这条 id 现在还在本子里吗（只查不改）。实现见 {@link LearnedRecipes#knowsRecipeId}。 */
     public boolean knowsRecipeId(String recipeId) {
-        return recipeId != null && this.recipeTexts.contains(recipeId);
+        return this.recipeBook.knowsRecipeId(recipeId);
     }
 
-    /**
-     * 删掉一批配方，<b>一次</b>完成移除 + 重建 + 落盘。
-     *
-     * <p>收尾动作逐条对齐 {@link #learnWithResult}（那是「增」的版本）：重建四件套、
-     * {@code recipeGeneration++}、三处展示缓存置空、标脏。少任何一步都会掉进
-     * 「删了还能合成」或「重启后删掉的又回来」。</p>
-     *
-     * <p>⚠️ 其中 {@code offers = null} 这一句<b>实际上是冗余的</b>：
-     * {@code ExchangePlanner#revalidate()} 的指纹里已经含 {@code recipeGeneration << 2}，
-     * 配方本一变，下一次取表就会把 {@code offers} 整体作废。变异自检实测过 ——
-     * 只删掉这一句，删完立刻不可得那 12 条仍全绿。留着它是为了让「增」与「删」两条收尾
-     * 能<b>逐行对照着读</b>；但别因此以为少写别的一句也无妨，真正兜底的是那个指纹。</p>
-     *
-     * <p>为什么不让调用方循环「一条一删」：每删一条都重建一次整本，
-     * 2048 条就会变成 2048 次解码 + 树编译。批量一次只付一次代价。</p>
-     *
-     * @return 实际被删掉的 id（本来就不存在的不会出现在里面）
-     */
+    /** 删掉一批配方，一次完成移除 + 重建 + 落盘。实现见 {@link LearnedRecipes#forgetRecipes}。 */
     public List<String> forgetRecipes(java.util.Collection<String> recipeIds) {
-        if (recipeIds == null || recipeIds.isEmpty()) {
-            return List.of();
-        }
-        List<String> removed = new ArrayList<>(recipeIds.size());
-        for (String id : recipeIds) {
-            if (id != null && this.recipeTexts.remove(id)) {
-                removed.add(id);
-            }
-        }
-        if (removed.isEmpty()) {
-            return List.of();
-        }
-        this.rebuildRecipes();
-        this.recipeGeneration++;
-        // 删过之后就腾出空间了：下次再撞上限要重新提醒，
-        // 不能因为「这辈子报过一次」就永久沉默。
-        this.capWarned = false;
-        this.planner.invalidateOffers();
-        this.unifiedOrder = null;
-        this.amountOrder = null;
-        this.setDirty();
-        return List.copyOf(removed);
+        return this.recipeBook.forgetRecipes(recipeIds);
     }
 
     /**
@@ -1248,6 +991,35 @@ public final class VoidWarehouseData extends SavedData {
      * 基础顺序，只有「新增一种物品」才会（那由 {@link WarehouseStore} 里「新开一格」的几条路单独负责）。
      * 这样普通的取出/存入不会触发一次无谓的重排。</p>
      */
+
+    /**
+     * 想学的产物分组变了：把预编译的配方树换掉。
+     *
+     * <p>树与分组表必须<b>始终描述同一份配方本</b>，所以由本子每次改完就调这里，
+     * 而不是等取表时才发现对不上（见 {@link ExchangePlanner#rebuildTree(Map)}）。</p>
+     */
+    void rebuildCraftTree(Map<String, List<VoidWarehouseRecipes.Recipe>> byOutput) {
+        this.planner.rebuildTree(byOutput);
+    }
+
+    /**
+     * 配方本变了（学一条 / 删一条）：能兑出什么、能合什么全都变了。
+     *
+     * <p>与 {@link #markChanged()} 分开：那条路语义是「<b>库存</b>变了」，会连带作废统计缓存；
+     * 配方本变了但库存没动，用同一个开关会让「学一条配方」看起来像一次库存改动。</p>
+     */
+    void onRecipeBookChanged() {
+        this.planner.invalidateOffers();
+        this.unifiedOrder = null;
+        this.amountOrder = null;
+        this.setDirty();
+    }
+
+    /** 产物 id → 已学配方（给规划器）。见 {@link LearnedRecipes}。 */
+    Map<String, List<VoidWarehouseRecipes.Recipe>> recipesByOutput() {
+        return this.recipeBook.byOutput();
+    }
+
     void markChanged() {
         this.store.invalidateStats();
         this.amountOrder = null;

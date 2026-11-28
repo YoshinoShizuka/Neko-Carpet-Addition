@@ -116,7 +116,7 @@ public final class VoidWarehouseRecipeNotice {
      * @param nowTick       当前 tick（由调用方给，便于自检造时间）
      */
     public static List<Component> onCrafted(UUID who, boolean en,
-                                            VoidWarehouseData.LearnResult result,
+                                            LearnedRecipes.LearnResult result,
                                             VoidWarehouseRecipes.Recipe recipe,
                                             List<VoidWarehouseRecipes.Recipe> othersBefore,
                                             int used, int max, long nowTick) {
@@ -125,7 +125,7 @@ public final class VoidWarehouseRecipeNotice {
         }
         // 规则没开就彻底闭嘴：玩家压根没打算用这个功能，不该打扰。
         // 重复合成不在此列 —— 它要说，只是每玩家只说一次（见类注释那条事故）。
-        if (result == VoidWarehouseData.LearnResult.DISABLED) {
+        if (result == LearnedRecipes.LearnResult.DISABLED) {
             return List.of();
         }
         State state = STATE.computeIfAbsent(who, key -> new State());
@@ -141,7 +141,7 @@ public final class VoidWarehouseRecipeNotice {
         }
 
         List<Component> out = new ArrayList<>(3);
-        if (result == VoidWarehouseData.LearnResult.LEARNED) {
+        if (result == LearnedRecipes.LearnResult.LEARNED) {
             out.add(learnedLine(en, recipe, used, max));
             Component others = othersLine(en, othersBefore);
             if (others != null) {
@@ -152,14 +152,14 @@ public final class VoidWarehouseRecipeNotice {
                 state.nearFullNotified = true;
                 out.addAll(nearFullLines(en, used, max));
             }
-        } else if (result == VoidWarehouseData.LearnResult.DUPLICATE) {
+        } else if (result == LearnedRecipes.LearnResult.DUPLICATE) {
             // 「什么也没说」和「功能没生效」在玩家眼里是一模一样的，所以这条必须说。
             // 但每个玩家只说一次：重复合成是常态，每合一次报一次就是刷屏。
             if (!state.duplicateNotified) {
                 state.duplicateNotified = true;
                 out.add(duplicateLine(en));
             }
-        } else if (result == VoidWarehouseData.LearnResult.FULL) {
+        } else if (result == LearnedRecipes.LearnResult.FULL) {
             // 边沿必说一次；之后每 30 秒最多再说一次。满本之后玩家每合成一次都会走到这里，
             // 不节流就是每合一次刷两行。
             boolean edge = !state.fullNotified;

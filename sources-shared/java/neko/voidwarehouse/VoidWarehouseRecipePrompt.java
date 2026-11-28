@@ -248,7 +248,7 @@ public final class VoidWarehouseRecipePrompt {
         // 重新学一次并按<b>真实结局</b>出文案：这 60 秒里可能别人也记了同一条（DUPLICATE）、
         // 也可能配方本刚好被填满（FULL）。文案仍然只有 VoidWarehouseRecipeNotice 一份。
         List<Component> out = new ArrayList<>(4);
-        VoidWarehouseData.LearnOutcome outcome = data.learnCapturingOthers(pending.recipe);
+        LearnedRecipes.LearnOutcome outcome = data.learnCapturingOthers(pending.recipe);
         out.addAll(VoidWarehouseRecipeNotice.onCrafted(
                 player.getUUID(), pending.en, outcome.result(), pending.recipe,
                 pending.othersBefore, data.recipeBookUsed(),

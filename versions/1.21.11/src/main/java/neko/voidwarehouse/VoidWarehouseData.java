@@ -17,8 +17,6 @@ import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -139,7 +137,6 @@ public final class VoidWarehouseData extends SavedData {
      */
     public static final int LEFT_CLICK_AMOUNT = 1;
 
-    private static final Logger LOGGER = LoggerFactory.getLogger("carpet_neko_addition/void_warehouse");
 
     // ------------------------------------------------------------------ 序列化（委托）
 

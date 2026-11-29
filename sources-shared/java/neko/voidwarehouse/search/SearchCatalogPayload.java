@@ -13,7 +13,7 @@ import java.util.List;
  * 服务端 → 客户端：虚空仓库的「物品目录」（现有全部物品的注册 id 列表）。
  *
  * <p><b>这是 {@code carpet-Neko-Addition} 服务端模组里的类；独立客户端模组
- * {@code voidwarehouse-search} 里有一份包名类名完全相同的镜像。</b>
+ * {@code neko-client} 里有一份包名类名完全相同的镜像。</b>
  * 两份必须逐字节等价（字段、{@code CODEC} 结构、限长常量），改一边务必同步改另一边 ——
  * 同一个 FQCN 在两个 jar 里各一份，Fabric knot 只加载其中一份，
  * 内容不一致就会出现「一边编的包另一边解不开」。</p>

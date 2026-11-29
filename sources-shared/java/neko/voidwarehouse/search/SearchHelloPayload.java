@@ -10,7 +10,7 @@ import net.minecraft.resources.Identifier;
  * 客户端 → 服务端：「我现在打开的这个界面，是你的虚空仓库吗？顺手把目录发我」。
  *
  * <p><b>这是 {@code carpet-Neko-Addition} 服务端模组里的类；独立客户端模组
- * {@code voidwarehouse-search} 里有一份包名类名完全相同的镜像。</b>
+ * {@code neko-client} 里有一份包名类名完全相同的镜像。</b>
  * 两份必须逐字节等价（字段、{@code CODEC} 结构、常量），改一边务必同步改另一边 ——
  * 同一个 FQCN 在两个 jar 里各一份，Fabric knot 只加载其中一份，
  * 内容不一致就会出现「一边编的包另一边解不开」（先例：2026-10-31 restock 通道

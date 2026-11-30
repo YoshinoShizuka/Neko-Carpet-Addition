@@ -39,8 +39,8 @@ import java.util.Set;
  * 「物品身份」，与数量和存取历史都无关。</p>
  *
  * <p>所以这一页现在是<b>钉住</b>的：{@link #pin} 记住「这一格是谁」（真实格记
- * {@link Entry} 本身，合成页记 itemId），顺序只在四个时机重建 ——
- * 打开界面、翻页、切排序 / 搜索、以及<b>停手满 {@link #IDLE_TICKS} tick</b> 之后。
+ * {@link Entry} 本身，合成页记 itemId），顺序在四类时机重建 —— 打开界面、翻页、
+ * 切排序 / 搜索之后，外加「存进新种类立刻重建」与<b>停手满 {@link #IDLE_TICKS} tick</b>。
  * 动手期间一格都不挪；格子被取空了就留一个<b>空洞</b>（不左移），
  * 等下一次重排再补上。点一个已经空掉的格子是<b>空操作</b> ——
  * 绝不会把现在占着这个位置的另一件东西交出去。</p>
@@ -174,6 +174,18 @@ final class VoidWarehousePageContainer implements Container {
 
     /** 钉住时所依据的底层序列引用：它变了说明仓库 / 清单动过，但要不要跟，得看手停没停 */
     private Object pinBase;
+
+    /**
+     * 钉住那一刻的**物品种类数**。
+     *
+     * <p>存进一种<b>新物品</b>时种类数会增加，这时必须立刻重建 pin：否则玩家刚存完，
+     * 界面还停留在旧的那份 pin 上，新那一格要等停手 {@link #IDLE_TICKS}（2 秒）才出现 ——
+     * 玩家看到的就是「存进去了但仓库没刷新」（2026-11-30 实机反馈）。</p>
+     *
+     * <p>只增加<b>数量</b>不走这条路：数量是实时读 live {@link Entry} 的，
+     * 顺序钉住不动也能看到新数字。所以「立刻看见新种类」和「连点不重排」可以同时成立。</p>
+     */
+    private int pinEntryCount = -1;
 
     /** 本菜单最后一次「玩家自己动手」的 tick（点击 / 取满 / 翻页），空闲重排的基准 */
     private long touchTick;
@@ -411,9 +423,10 @@ final class VoidWarehousePageContainer implements Container {
     /**
      * 保证本页的 45 个位置是钉住的，必要时重建。
      *
-     * <p>重建的判据只有两条：① 玩家自己换了视角（翻页 / 排序 / 搜索 / 界面）；
-     * ② 底层序动过 <b>且</b> 玩家已经停手超过 {@link #IDLE_TICKS}。
-     * 第二条就是「连点不重排、停下来才归位」的全部实现。</p>
+     * <p>重建的判据有三条：① 玩家自己换了视角（翻页 / 排序 / 搜索 / 界面）；
+     * ② 存进了<b>新种类</b>（种类数增加）—— 立刻重建，不等玩家；
+     * ③ 其它底层序变化 <b>且</b> 玩家已经停手超过 {@link #IDLE_TICKS}。
+     * 第三条就是「连点不重排、停下来才归位」的全部实现。</p>
      */
     private void ensurePin() {
         boolean craft = this.craftScreen();
@@ -428,8 +441,13 @@ final class VoidWarehousePageContainer implements Container {
                 || this.pinFilter != this.searchFilter;
 
         if (!rebuild && base != this.pinBase) {
-            // 底层动过，但只在手停下来之后才跟
-            rebuild = VoidWarehouseData.nowTick() - this.touchTick >= IDLE_TICKS;
+            // 底层动过：新种类入库**立刻**跟，其余（取空 / 数量变化引起的排序变动）等手停。
+            // 「只增不减」这个判据很要紧：取空留空洞、连点不重排那两条语义必须原样保留，
+            // 这里只为「存进新东西却看不见」这一种情况开绿灯。
+            boolean newKindStored = this.pinEntryCount >= 0
+                    && this.data.entryCount() > this.pinEntryCount;
+            rebuild = newKindStored
+                    || VoidWarehouseData.nowTick() - this.touchTick >= IDLE_TICKS;
         }
         if (!rebuild) {
             return;
@@ -452,6 +470,7 @@ final class VoidWarehousePageContainer implements Container {
         this.pinSort = sort;
         this.pinCraft = craft;
         this.pinFilter = this.searchFilter;
+        this.pinEntryCount = this.data.entryCount();
         this.pinValid = true;
     }
 

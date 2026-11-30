@@ -3,11 +3,14 @@ package neko.voidwarehouse.search;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Item;
+import neko.voidwarehouse.VoidWarehouseData;
 import neko.voidwarehouse.VoidWarehouseMenu;
 import neko.voidwarehouse.VoidWarehouseSettings;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -54,6 +57,16 @@ public final class SearchNetwork {
 
     private static final Map<UUID, Long> LAST_HELLO_AT = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> LAST_APPLY_AT = new ConcurrentHashMap<>();
+
+    // ---- 库存变动后的主动目录推送（2026-11-30）----
+    /** 库存 / 配方本变了：下一次 tick 把新目录推给所有正开着仓库界面的玩家 */
+    private static boolean catalogDirty;
+    /** 两次主动推送的最短 tick 间隔：漏斗连续入库时也不刷屏 */
+    private static final long CATALOG_PUSH_INTERVAL_TICKS = 5L;
+    private static long lastCatalogPushTick = Long.MIN_VALUE;
+    /** 自检用：主动推送次数与最近一次目录内容 */
+    private static int catalogPushCount;
+    private static List<String> lastCatalog = List.of();
 
     private SearchNetwork() {
     }
@@ -142,6 +155,75 @@ public final class SearchNetwork {
         }
         table.put(id, now);
         return false;
+    }
+
+
+    /** 库存 / 配方本变动时由 {@link VoidWarehouseData} 打标（不需要玩家动手） */
+    public static void markCatalogDirty() {
+        catalogDirty = true;
+    }
+
+    /** 菜单交互后立刻推一份新目录给这个玩家（零延迟，不等下一次 tick） */
+    public static void pushCatalog(ServerPlayer player, VoidWarehouseData data) {
+        List<String> ids = SearchService.catalog(data);
+        noteCatalogPush(ids);
+        send(player, new SearchCatalogPayload(ids));
+    }
+
+    /**
+     * 每 tick 收尾：把标脏的目录补推给所有开着仓库界面的玩家。
+     *
+     * <p>客户端只在「打开界面 / 点搜索框 / 取满降级」时才发 hello，开着界面时
+     * 漏斗入库或别的玩家存取都不会让它再要一次目录 —— 那正是实机里
+     * 「存进新物品但目录还是旧的那 14 条」的原因。这里由服务端主动补上，
+     * 玩家交互那条路另走 {@link #pushCatalog}，所以两条路都不留延迟。</p>
+     */
+    public static void tickCatalog(MinecraftServer server) {
+        if (!catalogDirty || server == null) {
+            return;
+        }
+        long tick = VoidWarehouseData.nowTick();
+        if (tick - lastCatalogPushTick < CATALOG_PUSH_INTERVAL_TICKS) {
+            return;
+        }
+        catalogDirty = false;
+        lastCatalogPushTick = tick;
+        ServerPlayer first = null;
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (player.containerMenu instanceof VoidWarehouseMenu) {
+                first = player;
+                break;
+            }
+        }
+        if (first == null) {
+            return;
+        }
+        List<String> ids = SearchService.catalog(((VoidWarehouseMenu) first.containerMenu).data());
+        noteCatalogPush(ids);
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (player.containerMenu instanceof VoidWarehouseMenu) {
+                send(player, new SearchCatalogPayload(ids));
+            }
+        }
+    }
+
+    private static void noteCatalogPush(List<String> ids) {
+        catalogPushCount++;
+        lastCatalog = List.copyOf(ids);
+        lastCatalogPushTick = VoidWarehouseData.nowTick();
+    }
+
+    /** 自检用：库存变动后是否标脏（机器人不在玩家表里，tick 那一步只能咬状态） */
+    public static boolean catalogDirty() {
+        return catalogDirty;
+    }
+
+    public static int catalogPushCount() {
+        return catalogPushCount;
+    }
+
+    public static List<String> lastCatalog() {
+        return lastCatalog;
     }
 
     /** 发之前先问 {@code canSend}：对端没这条通道就别发，省一次编码 */

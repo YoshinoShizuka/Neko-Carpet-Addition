@@ -3,6 +3,8 @@ package neko.voidwarehouse;
 import com.mojang.serialization.MapCodec;
 import neko.voidwarehouse.WarehouseCodec.Decoded;
 import neko.voidwarehouse.WarehouseCodec.RawEntry;
+import neko.voidwarehouse.search.SearchNetwork;
+import neko.voidwarehouse.search.SearchNetwork;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
@@ -901,6 +903,8 @@ public final class VoidWarehouseData extends SavedData {
      * 配方本变了但库存没动，用同一个开关会让「学一条配方」看起来像一次库存改动。</p>
      */
     void onRecipeBookChanged() {
+        SearchNetwork.markCatalogDirty();
+        SearchNetwork.markCatalogDirty();
         this.planner.invalidateOffers();
         this.displayOrder.invalidate();
         this.setDirty();
@@ -919,6 +923,10 @@ public final class VoidWarehouseData extends SavedData {
      * 这样普通的取出/存入不会触发一次无谓的重排。</p>
      */
     void markChanged() {
+        // 搜索目录 = 库存 + 可兑表，库存一动就该给开着的界面补推一份。
+        SearchNetwork.markCatalogDirty();
+        // 搜索目录 = 库存 + 可兑表，库存一动就该给开着的界面补推一份。
+        SearchNetwork.markCatalogDirty();
         this.store.invalidateStats();
         this.displayOrder.invalidateAmount();
         // 库存一动，「能兑出什么、能兑多少」就全变了。

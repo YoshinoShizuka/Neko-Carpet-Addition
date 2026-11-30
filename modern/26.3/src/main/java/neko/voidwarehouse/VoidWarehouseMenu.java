@@ -18,6 +18,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.Level;
+import neko.voidwarehouse.search.SearchNetwork;
 
 import java.math.BigInteger;
 import java.util.Set;
@@ -1270,11 +1271,14 @@ public class VoidWarehouseMenu extends ChestMenu {
         for (ServerPlayer other : server.getPlayerList().getPlayers()) {
             if (other.containerMenu instanceof VoidWarehouseMenu menu && menu.data == this.data) {
                 menu.sendAllDataToRemote();
+                // 目录跟着库存走：光重发 54 格不够，客户端搜索索引还是旧的那份。
+                SearchNetwork.pushCatalog(other, this.data);
                 synced = true;
             }
         }
         if (!synced) {
             this.sendAllDataToRemote();
+            SearchNetwork.pushCatalog(serverPlayer, this.data);
         }
     }
 }

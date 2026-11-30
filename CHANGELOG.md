@@ -71,22 +71,24 @@
 - **修法二：认得出「自己画的假屏障」**。`VoidWarehousePageContainer#isPlaceholder` 按「屏障 + 我们那段自定义名与说明」精确识别 —— 玩家自己在创造模式拿的屏障、仓库里真的存着的屏障**一律不碰**（反证 C1/C2：3 个真屏障照常取得出 1 个、库存 3→2）。
 - 自检 `vw-guard` **24 条 × 5 版本 = 120 条**：A 组目录 3 条 + B 组「11 种输入逐个打占位格」（PICKUP ×3 button / PICKUP_ALL / QUICK_MOVE / SWAP ×2 / THROW ×2 / QUICK_CRAFT / CLONE）+ 导航行 + C 组真屏障反证 + D 组关门收尾 + E 组「预先塞一份假的，看这一下点击会不会清掉」。**反证**：回滚四处（目录 / 空格子 / 导航行 / 关门）后 26.3 单报 `checks=24 failures=4`（A1 / E1 / E2 / D1），其余照绿。
 
-**本版产物（2026-11-29 1.0.18 第三次原地覆盖）**
+**本版产物（2026-11-30 1.0.18 第四次原地覆盖：修「存进新种类后界面不刷新」）**
 
 | 版本 | 文件 | 大小 | md5 |
 | --- | --- | --- | --- |
-| 26.3 | `carpet-Neko-Addition-mc26.3-1.0.18.jar` | 546,636 B | `46bc7005f1cf14fea56b3dbf8a63385e` |
-| 26.3 | `carpet-Neko-Addition-mc26.3-1.0.18-sources.jar` | 615,931 B | `f3c3ebf52224d1552b3af3affe098a5d` |
-| 26.2 | `carpet-Neko-Addition-mc26.2-1.0.18.jar` | 546,674 B | `8b686933c4e97f5d977b1952af0fc84b` |
-| 26.2 | `carpet-Neko-Addition-mc26.2-1.0.18-sources.jar` | 615,985 B | `8b68194f878421dce2c238a318de10db` |
-| 26.1.2 | `carpet-Neko-Addition-mc26.1.2-1.0.18.jar` | 549,942 B | `025a0e2cc129968bb7509d589d0cc3b7` |
-| 26.1.2 | `carpet-Neko-Addition-mc26.1.2-1.0.18-sources.jar` | 617,000 B | `c156724dc1cc4fbf0653d08dbf6658c4` |
-| 26.1.1 | `carpet-Neko-Addition-mc26.1.1-1.0.18.jar` | 549,943 B | `70a4343390ccbcbfa08a4252f9fd84a6` |
-| 26.1.1 | `carpet-Neko-Addition-mc26.1.1-1.0.18-sources.jar` | 617,000 B | `c156724dc1cc4fbf0653d08dbf6658c4` |
-| 1.21.11 | `carpet-Neko-Addition-mc1.21.11-1.0.18.jar` | 546,646 B | `d8314e9771094bb39bf1c3bcffb8a4fe` |
-| 1.21.11 | `carpet-Neko-Addition-mc1.21.11-1.0.18-sources.jar` | 616,649 B | `299300c4f7c888d9c6e2ff2ca427895b` |
+| 26.3 | `carpet-Neko-Addition-mc26.3-1.0.18.jar` | 546,731 B | `6b7089ef48df93b36111d7c2377f940d` |
+| 26.3 | `carpet-Neko-Addition-mc26.3-1.0.18-sources.jar` | 616,447 B | `f8e83d4c9298b04d27802fe2bb6bcf3c` |
+| 26.2 | `carpet-Neko-Addition-mc26.2-1.0.18.jar` | 546,769 B | `0d18b97843bd31fd835832cf3da6651c` |
+| 26.2 | `carpet-Neko-Addition-mc26.2-1.0.18-sources.jar` | 616,501 B | `ac6aa91dc616150c7f5ce6dff3bf3c70` |
+| 26.1.2 | `carpet-Neko-Addition-mc26.1.2-1.0.18.jar` | 550,037 B | `f31cfbe95250e1cbd1b532ae580591ae` |
+| 26.1.2 | `carpet-Neko-Addition-mc26.1.2-1.0.18-sources.jar` | 617,516 B | `6426f16436c949f08998f8205663287d` |
+| 26.1.1 | `carpet-Neko-Addition-mc26.1.1-1.0.18.jar` | 550,038 B | `64fcf581195cdb789389094ccd937b61` |
+| 26.1.1 | `carpet-Neko-Addition-mc26.1.1-1.0.18-sources.jar` | 617,516 B | `6426f16436c949f08998f8205663287d` |
+| 1.21.11 | `carpet-Neko-Addition-mc1.21.11-1.0.18.jar` | 546,735 B | `04b446263e4aec272a182f05473a7c41` |
+| 1.21.11 | `carpet-Neko-Addition-mc1.21.11-1.0.18-sources.jar` | 617,164 B | `5cb1a250f722c67fc6eb1fad3f90fc51` |
 
 > **本表已按 2026-11-29 01:5x CST 的本地全量构建整表刷新**（五版本逐个 `TARGET_MC_VERSIONS=<ver> ./gradlew :<proj>:build` + 手动 `cp` 到 `dist/`，非 CI 构建）。相对 11-23 那次**没有新功能、没有改一个字节的行为**：这一轮只做一件事 —— **把 4022 行的 `VoidWarehouseData` 拆开**（拆成 `WarehouseStore` / `WarehouseDisplay` / `ExchangePlanner` / `WithdrawService` / `WarehouseCodec` / `WarehouseBoxes` / `LearnedRecipes` / `WarehouseDisplayOrder` 八个类 + 四个顶层记录类型，剩 957 行门面与版本差异点），顺带把版本层 20 个自有文件之外的一切收敛到共享层（一份源码、五版编译）。规则集、配置键、规则名、存档格式一个字都没动，所以**同版本号原地覆盖**。类被拆开是这次唯一的字节变化（jar 里 199 个 class 条目 vs 之前的 191）。为了证明「拆开等于没拆」，跑了一遍**七套 × 五版本的全量回归**：`SystemTest` 269×5 + `VoidWarehouseInteractionCheck` 71×5 + `VoidWarehouseRecipeBrowseCheck` 100×5 + `A2StressTest` 35×5 + `VoidWarehouseCraftSelfCheck` 276×4（1.21.11 无此套）+ `RecipePromptSelfCheck` 51×5 + `FillSelfCheck` 56×5 = **4014 条断言，failures=0**。主 jar 546,636 / 546,674 / 549,942 / 549,943 / 546,646 B。🔴 **sources jar 只存在于本地 `dist/`，不随 Release 发布** —— GitHub Release 的 Assets <b>只放主 jar</b>（用户铁律）。(The table was refreshed against a local full build on 2026-11-29; this round ships no new feature and no behavioural byte — it only splits the 4,022-line `VoidWarehouseData` into eight focused classes plus four top-level record types and collapses everything outside each version's 20 own files into a single shared layer. Rules, config keys, rule names and the save format are untouched, so the version number stays. 4,014 assertions across seven suites and five versions, all green. Only the main jars are ever uploaded to a GitHub Release; the sources jars stay in the local dist/.)
+
+> **2026-11-30 第四次原地覆盖：修复「存进新种类后界面不刷新」**（规则集、配置键、存档格式仍一个字没动，所以仍是 `1.0.18`）。实机反馈：玩家开着仓库界面存进一件此前没有的物品，那一格要等 `IDLE_TICKS`（2 秒）才出现。`VoidWarehousePageContainer.ensurePin()` 原先把所有底层序变化都压到「停手满 40 tick」才重建 pin —— 这条等待本身是为「连点不点错」设计的，但存款动作会清零空闲计时，于是新种类被藏满 2 秒。现在用 `pinEntryCount` 区分「种类数增加」（立刻重建）与「只改数量 / 取空」（仍等停手），两类语义同时成立。交互自检新增 `G2c` 5 条断言：修复前红 1 条、变异回退后红 1 条；全量十套 × 五版 **24,574 条断言 / 0 失败**（`concurrency/1.21.11` 遇 1 次 JVM 崩服，自动重跑即过）。主 jar 546,731 / 546,769 / 550,037 / 550,038 / 546,735 B。**sources jar 只在本地 `dist/`，Release 的 Assets 只放主 jar。**(Fourth in-place replacement of 1.0.18, fixing a user-reported refresh bug: storing a brand-new item kind while the warehouse screen is open used to leave that slot invisible for two seconds, because the pinned display order waited for the player to stop interacting. The pin now rebuilds immediately when the number of distinct kinds grows, while quantity-only changes still wait so rapid clicks never hit a different item. Full regression: 24,574 assertions, zero failures.)
 
 
 ## Carpet Neko Addition 1.0.17

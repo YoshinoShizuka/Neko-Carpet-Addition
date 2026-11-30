@@ -413,9 +413,6 @@ public class VoidWarehouseMenu extends ChestMenu {
         }
 
         // ---- 第 1..5 行：本页内容（仓库格 / 合成页条目）----
-        // 先记一笔「玩家动手了」：位置钉住的空闲重排在等这个计时器归零，
-        // 手没停的时候一格都不会挪（见 VoidWarehousePageContainer#IDLE_TICKS）。
-        this.pageContainer.noteInteraction();
         // 「这一格是谁」只解析这一次，后面渲染 / 取出 / 存入全都用这一个值 ——
         // 数量排序、以及条目会随库存出现 / 消失，都会让两次解析给出不同结果。
         DisplaySlot target = this.slotAt(slotId);
@@ -428,6 +425,13 @@ public class VoidWarehouseMenu extends ChestMenu {
             this.discardPrediction(player);
             return;
         }
+        // 🔴 只有<b>真的落到实物上</b>的那一下才算「玩家在动手」（2026-11-30 实机反馈）：
+        //    取空一格之后那一格是空洞，玩家会去点它（想确认是不是取没了），
+        //    满页的空格子也常被顺手点到。以前这里在「判空」之前就记账，于是每一次空点
+        //    都把空闲计时清零，IDLE_TICKS（40 tick = 2 秒）永远攒不满 —— 空洞和它那片「禁止符号」
+        //    就一直赖在界面上（玩家原话：「当物品取出后会出现这个情况」）。
+        //    挪到判空之后记账，空点不再延长空洞；真在取货的那几下照样不重排。
+        this.pageContainer.noteInteraction();
         // 潜影盒模式下，所有「取出」动作都换成交出 1 个装满的潜影盒；
         // 「存入」的路径（数字键、Shift 点背包格）完全不受影响。
         boolean boxMode = this.pageContainer.shulkerMode();

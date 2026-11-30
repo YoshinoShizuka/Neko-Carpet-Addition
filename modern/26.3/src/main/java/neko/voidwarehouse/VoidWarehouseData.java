@@ -904,7 +904,6 @@ public final class VoidWarehouseData extends SavedData {
      */
     void onRecipeBookChanged() {
         SearchNetwork.markCatalogDirty();
-        SearchNetwork.markCatalogDirty();
         this.planner.invalidateOffers();
         this.displayOrder.invalidate();
         this.setDirty();
@@ -923,8 +922,6 @@ public final class VoidWarehouseData extends SavedData {
      * 这样普通的取出/存入不会触发一次无谓的重排。</p>
      */
     void markChanged() {
-        // 搜索目录 = 库存 + 可兑表，库存一动就该给开着的界面补推一份。
-        SearchNetwork.markCatalogDirty();
         // 搜索目录 = 库存 + 可兑表，库存一动就该给开着的界面补推一份。
         SearchNetwork.markCatalogDirty();
         this.store.invalidateStats();

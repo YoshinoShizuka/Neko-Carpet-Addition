@@ -39,11 +39,16 @@ import java.util.Set;
  * 「物品身份」，与数量和存取历史都无关。</p>
  *
  * <p>所以这一页现在是<b>钉住</b>的：{@link #pin} 记住「这一格是谁」（真实格记
- * {@link Entry} 本身，合成页记 itemId），顺序在四类时机重建 —— 打开界面、翻页、
- * 切排序 / 搜索之后，外加「存进新种类立刻重建」与<b>停手满 {@link #IDLE_TICKS} tick</b>。
- * 动手期间一格都不挪；格子被取空了就留一个<b>空洞</b>（不左移），
- * 等下一次重排再补上。点一个已经空掉的格子是<b>空操作</b> ——
- * 绝不会把现在占着这个位置的另一件东西交出去。</p>
+ * {@link Entry} 本身，合成页记 itemId），顺序在这几类时机重建 —— 打开界面、翻页、
+ * 切排序 / 搜索之后、<b>条目增删</b>（存进新种类 / 把一种取空）、
+ * 以及「只改数量」时<b>停手满 {@link #IDLE_TICKS} tick</b>。</p>
+ *
+ * <h2>🔴 取空一种物品<b>不留空洞</b>（2026-11-30 用户要求）</h2>
+ * <p>那一条已经从仓库里消失了，后面的东西必须<b>立刻</b>按排列顺序顶上来 ——
+ * 不能让那一格变成屏障占位。以前这里留「空洞」等 2 秒再归位，实机上看到的就是
+ * 「取完之后物品中间夹着几个红色禁止符号」，玩家以为仓库坏了（D8 下午的直接后续）。
+ * 现在只把「数量变了但条目还在」留给 {@link #IDLE_TICKS}（那才是「连点不点错」要保护的东西）；
+ * 条目增删一律当场重排。</p>
  *
  * <p>数量本身照常实时刷新（格子上写的数字会变），只有<b>名次</b>冻结。</p>
  *
@@ -64,7 +69,11 @@ final class VoidWarehousePageContainer implements Container {
      *
      * <p>20 tick = 1 秒，这里取 2 秒：连点取货的手速通常在 3~6 次/秒，
      * 2 秒的空隙足够把「连点」和「停下来看看」分开。太短会重新引入抖动，
-     * 太长则取空之后界面上挂着一片空洞。</p>
+     * 太长则连点取货的手感会变「拖」，玩家分不清是卡了还是钉住。</p>
+     *
+     * <p>🔴 它<b>只管「只改数量」这一类变化</b>（开着数量排序时，取走几个就会换名次）。
+     * 「条目增删」（存进新种类 / 把一种取空）<b>不等它</b> —— 那种变化本来就必须整页重排，
+     * 留空洞只会让玩家看到一片屏障占位、以为仓库坏了（见类注释）。</p>
      */
     static final int IDLE_TICKS = 40;
 
@@ -178,12 +187,17 @@ final class VoidWarehousePageContainer implements Container {
     /**
      * 钉住那一刻的**物品种类数**。
      *
-     * <p>存进一种<b>新物品</b>时种类数会增加，这时必须立刻重建 pin：否则玩家刚存完，
-     * 界面还停留在旧的那份 pin 上，新那一格要等停手 {@link #IDLE_TICKS}（2 秒）才出现 ——
-     * 玩家看到的就是「存进去了但仓库没刷新」（2026-11-30 实机反馈）。</p>
+     * <p>种类数一变就说明<b>条目增删</b>了，这时必须立刻重建 pin（两个方向都一样）：</p>
+     * <ul>
+     *   <li><b>变多</b>（存进一种新物品）：否则玩家刚存完，界面还停在旧的那份 pin 上，
+     *       新那一格要等停手 {@link #IDLE_TICKS}（2 秒）才出现 —— 就是「存进去了但仓库没刷新」
+     *       （2026-11-30 上午实机反馈，D8）；</li>
+     *   <li><b>变少</b>（把一种物品取空）：否则那一格留成屏障空洞、后面的东西不往前顶 ——
+     *       就是「取完之后中间夹着几个禁止符号，2 秒后才重排」（同日下午实机反馈）。</li>
+     * </ul>
      *
      * <p>只增加<b>数量</b>不走这条路：数量是实时读 live {@link Entry} 的，
-     * 顺序钉住不动也能看到新数字。所以「立刻看见新种类」和「连点不重排」可以同时成立。</p>
+     * 顺序钉住不动也能看到新数字。所以「立刻看见新种类 / 取空立刻归位」和「连点不重排」可以同时成立。</p>
      */
     private int pinEntryCount = -1;
 
@@ -424,9 +438,9 @@ final class VoidWarehousePageContainer implements Container {
      * 保证本页的 45 个位置是钉住的，必要时重建。
      *
      * <p>重建的判据有三条：① 玩家自己换了视角（翻页 / 排序 / 搜索 / 界面）；
-     * ② 存进了<b>新种类</b>（种类数增加）—— 立刻重建，不等玩家；
-     * ③ 其它底层序变化 <b>且</b> 玩家已经停手超过 {@link #IDLE_TICKS}。
-     * 第三条就是「连点不重排、停下来才归位」的全部实现。</p>
+     * ② <b>条目增删</b>（种类数变了：存进新种类 / 把一种取空）—— 立刻重建，不等玩家；
+     * ③ 其它底层序变化（只剩「数量变了」这一类）<b>且</b> 玩家已经停手超过 {@link #IDLE_TICKS}。
+     * 第三条就是「连点不重排、停下来才跟数量序」的全部实现。</p>
      */
     private void ensurePin() {
         boolean craft = this.craftScreen();
@@ -441,12 +455,14 @@ final class VoidWarehousePageContainer implements Container {
                 || this.pinFilter != this.searchFilter;
 
         if (!rebuild && base != this.pinBase) {
-            // 底层动过：新种类入库**立刻**跟，其余（取空 / 数量变化引起的排序变动）等手停。
-            // 「只增不减」这个判据很要紧：取空留空洞、连点不重排那两条语义必须原样保留，
-            // 这里只为「存进新东西却看不见」这一种情况开绿灯。
-            boolean newKindStored = this.pinEntryCount >= 0
-                    && this.data.entryCount() > this.pinEntryCount;
-            rebuild = newKindStored
+            // 底层动过，分两类：
+            //   ① 条目增删（种类数变了）—— 立刻重排。存进新种类要当场看见（D8），
+            //      把一种取空也要当场把后面的东西顶上来（2026-11-30 用户要求），
+            //      绝不能留一个屏障空洞在那儿让人以为坏了。
+            //   ② 只改数量（种类数不变）—— 等玩家停手，这才是「连点不重排」要保护的东西。
+            boolean entriesAddedOrRemoved = this.pinEntryCount >= 0
+                    && this.data.entryCount() != this.pinEntryCount;
+            rebuild = entriesAddedOrRemoved
                     || VoidWarehouseData.nowTick() - this.touchTick >= IDLE_TICKS;
         }
         if (!rebuild) {
@@ -519,7 +535,8 @@ final class VoidWarehousePageContainer implements Container {
             return DisplaySlot.empty();
         }
         if (ref instanceof Entry entry) {
-            // 钉住之后才被取空：留空洞，绝不让后面那件东西顶上来
+            // 防御：条目被扣到 0 的那一瞬（pin 还没来得及重建）当作空格，绝不让一件「账上已经没有了」
+            // 东西被交出去。正常情况下下一次询问就已经整页重排了。
             return entry.amount().signum() <= 0
                     ? DisplaySlot.empty()
                     : DisplaySlot.ofEntry(entry, -1);

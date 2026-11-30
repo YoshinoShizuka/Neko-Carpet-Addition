@@ -109,7 +109,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * <p>现在<b>整条 tick 只算一次角色</b>（{@link VoidWarehouseHopper#roleOf}），
  * HEAD 存进漏斗自己的缓存（{@code setRole}），TAIL 与 {@code ejectItems} <b>只读</b>：</p>
  * <ul>
- *   <li>普通漏斗：<b>4~6 → 1~2 次</b>（空漏斗 1 次，有货 2 次）；</li>
+ *   <li>普通漏斗：<b>4~6 → 2 次查询</b>，而且<b>不做判空</b>（{@code isEmpty()} 要遍历 5 格、
+ *       比一次查询还贵一倍，所以挪到「确认正上方是工作台」之后才算）；</li>
  *   <li>入库漏斗：<b>4~6 → 1 次</b>（口朝向就是工作台，「正上方」不用再问）；</li>
  *   <li>规则 {@code voidWarehouse} 关着：<b>0 次</b>（这条原本就成立，别弄丢）；</li>
  *   <li>{@code ejectItems} 那次原本还要多问一次 {@code getBlockState(pos)}，现在读缓存、<b>0 次</b>。</li>
@@ -305,7 +306,7 @@ public abstract class HopperBlockEntityMixin implements VoidWarehouseHopperFilte
         VoidWarehouseHopperFilter self = (VoidWarehouseHopperFilter) hopper;
         // 整条 tick <b>只在这里</b>算一次角色（Issue #5）：TAIL 与 ejectItems 都读这份缓存，
         // 不再各自把「口朝向 / 正上方」重问一遍。查询次数见 VoidWarehouseHopper#roleOf 的表。
-        int role = VoidWarehouseHopper.roleOf(serverLevel, pos, state, hopper.isEmpty());
+        int role = VoidWarehouseHopper.roleOf(serverLevel, pos, state, hopper);
         self.setRole(role, level.getGameTime());
         // 漏斗口指向的方块是不是仓库终端？（下面的面：原版没有朝上的漏斗，天然排除）
         if (role == VoidWarehouseHopper.ROLE_INTAKE) {
@@ -433,7 +434,7 @@ public abstract class HopperBlockEntityMixin implements VoidWarehouseHopperFilte
         // 而「拿了一份可能过期的状态去判红石 / 朝向」比多一次查询糟糕得多。
         int role = ((VoidWarehouseHopperFilter) hopper).roleAt(level.getGameTime());
         if (role == VoidWarehouseHopper.ROLE_UNKNOWN) {
-            role = VoidWarehouseHopper.roleOf(serverLevel, pos, level.getBlockState(pos), hopper.isEmpty());
+            role = VoidWarehouseHopper.roleOf(serverLevel, pos, level.getBlockState(pos), hopper);
         }
         if (role != VoidWarehouseHopper.ROLE_EXTRACTOR) {
             return;

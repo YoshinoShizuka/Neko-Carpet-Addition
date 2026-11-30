@@ -129,7 +129,9 @@ public final class VoidWarehouseExtractor {
         // 判定只有一份：{@link VoidWarehouseHopper#roleOf}。
         // 这样「tick 钩子缓存下来的角色」与「这里单点问一次」不可能给出两种答案 ——
         // 早先两边各写一遍，加一条条件时漏改一边就会静默出现「入库按新规则、出料按旧规则」。
-        return VoidWarehouseHopper.roleOf(level, pos, state, false) == VoidWarehouseHopper.ROLE_EXTRACTOR;
+        // 传 null：这里只问「结构上是不是出料漏斗」，不关心此刻有没有货
+        // （判空留给 HEAD 那条路径 —— 空漏斗由 roleOf 自己落到 ROLE_NONE）
+        return VoidWarehouseHopper.roleOf(level, pos, state, null) == VoidWarehouseHopper.ROLE_EXTRACTOR;
     }
 
     /**

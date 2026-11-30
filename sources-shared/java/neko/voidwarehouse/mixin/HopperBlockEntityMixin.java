@@ -100,6 +100,24 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * 真到那一天，我们宁可「这一个功能悄悄失效」，也不要「整个模组加载失败、把所有人的服务器带崩」 ——
  * 而「失效」这件事本身在真实服务端的自检里是逐条断言过的，不会没人发现。</p>
  *
+ * <h2>⑤ 每 tick 只问世界 1~2 次（Issue #5 的性能修复）</h2>
+ * <p>本类原来在 {@code pushItemsTick} 的 HEAD 与 TAIL 各调一遍
+ * {@code isIntake} + {@code isExtractor}，而 {@code isExtractor} 内部还要再问两次世界：
+ * 同一条漏斗<b>一 tick 4~6 次</b> {@code Level#getBlockState}。玩家用 spark 采样
+ * 470 秒 / 9415 tick 时，两个 handler 合计 4.74 s（漏斗总开销的 9.8%），
+ * 调用树是 {@code isIntake → isWorkbench → Level#getBlockState} 1530 ms。</p>
+ * <p>现在<b>整条 tick 只算一次角色</b>（{@link VoidWarehouseHopper#roleOf}），
+ * HEAD 存进漏斗自己的缓存（{@code setRole}），TAIL 与 {@code ejectItems} <b>只读</b>：</p>
+ * <ul>
+ *   <li>普通漏斗：<b>4~6 → 1~2 次</b>（空漏斗 1 次，有货 2 次）；</li>
+ *   <li>入库漏斗：<b>4~6 → 1 次</b>（口朝向就是工作台，「正上方」不用再问）；</li>
+ *   <li>规则 {@code voidWarehouse} 关着：<b>0 次</b>（这条原本就成立，别弄丢）；</li>
+ *   <li>{@code ejectItems} 那次原本还要多问一次 {@code getBlockState(pos)}，现在读缓存、<b>0 次</b>。</li>
+ * </ul>
+ * <p>缓存带 {@code gameTime} 时间戳：HEAD 提前返回的那些 tick（规则关 / 红石锁存 / 非服务端）
+ * <b>不写缓存</b>，于是 TAIL 读到的是 {@code ROLE_UNKNOWN} 而不是上一 tick 的旧值 ——
+ * 这一点是「红石锁存的漏斗不会偷偷被清冷却」的唯一保障。</p>
+ *
  * <h2>红石语义不变</h2>
  * <p>漏斗被红石锁存时原版 {@code ENABLED = false}、整个漏斗停摆，这里同样直接返回，
  * 不会「无视红石往仓库里灌」、也不会「无视红石往外倒料」。</p>
@@ -138,6 +156,27 @@ public abstract class HopperBlockEntityMixin implements VoidWarehouseHopperFilte
      */
     @Unique
     private ItemStack[] carpetAutomending$classifierSeeds = new ItemStack[HOPPER_SLOTS];
+
+    /**
+     * <b>本 tick 算出来的角色</b>（{@code VoidWarehouseHopper.ROLE_*}）—— Issue #5 的核心缓存。
+     *
+     * <p>以前 HEAD 算一次、TAIL 又整个重算一次、{@code ejectItems} 再算第三次，
+     * 同一条漏斗一 tick 要做 4~6 次 {@code getBlockState}（spark 采样：
+     * {@code isIntake → isWorkbench → Level#getBlockState} 1530 ms / 9415 tick）。
+     * 现在 HEAD 算一次存这里，另外两处只读。</p>
+     */
+    @Unique
+    private int carpetAutomending$role = VoidWarehouseHopper.ROLE_UNKNOWN;
+
+    /**
+     * 上面那份角色属于哪一 tick（{@code Level#getGameTime()}）。
+     *
+     * <p><b>必须带时间戳</b>：HEAD 会因为「规则关着 / 红石锁存 / 非服务端」提前返回，
+     * 那种 tick 不写缓存；没有时间戳的话 TAIL 会读到<b>上一 tick</b> 的 {@code INTAKE}，
+     * 于是一条被红石锁住的漏斗照样被清冷却 —— 红石语义当场就破了。</p>
+     */
+    @Unique
+    private long carpetAutomending$roleStamp = Long.MIN_VALUE;
 
     /**
      * 原版的搬运冷却字段（{@code cooldownTime}，private）。
@@ -180,6 +219,21 @@ public abstract class HopperBlockEntityMixin implements VoidWarehouseHopperFilte
     @Override
     public void resetCooldown() {
         this.cooldownTime = 0;
+    }
+
+    @Override
+    public int roleAt(long gameTime) {
+        // 时间戳对不上 = 这一 tick 没算过。返回「不知道」而不是「不是」：
+        // TAIL 靠它决定清不清冷却，把「没算过」当成「普通漏斗」等于让无限速率静默失效。
+        return this.carpetAutomending$roleStamp == gameTime
+                ? this.carpetAutomending$role
+                : VoidWarehouseHopper.ROLE_UNKNOWN;
+    }
+
+    @Override
+    public void setRole(int role, long gameTime) {
+        this.carpetAutomending$role = role;
+        this.carpetAutomending$roleStamp = gameTime;
     }
 
     /**
@@ -248,9 +302,13 @@ public abstract class HopperBlockEntityMixin implements VoidWarehouseHopperFilte
         if (!state.getValue(HopperBlock.ENABLED)) {
             return;
         }
+        VoidWarehouseHopperFilter self = (VoidWarehouseHopperFilter) hopper;
+        // 整条 tick <b>只在这里</b>算一次角色（Issue #5）：TAIL 与 ejectItems 都读这份缓存，
+        // 不再各自把「口朝向 / 正上方」重问一遍。查询次数见 VoidWarehouseHopper#roleOf 的表。
+        int role = VoidWarehouseHopper.roleOf(serverLevel, pos, state, hopper.isEmpty());
+        self.setRole(role, level.getGameTime());
         // 漏斗口指向的方块是不是仓库终端？（下面的面：原版没有朝上的漏斗，天然排除）
-        if (VoidWarehouseHopper.isIntake(serverLevel, pos, state)) {
-            VoidWarehouseHopperFilter self = (VoidWarehouseHopperFilter) hopper;
+        if (role == VoidWarehouseHopper.ROLE_INTAKE) {
             if (self.hasClassifierFilter() && !VoidWarehouseClassifier.hasAnySeed(self)) {
                 // 一份分类物都没指定（正常路径上开关早被关掉了，这里只是兜底）→
                 // 回到「漏斗里有什么就搬什么」的原规则，不让一个空开关卡住搬运。
@@ -264,7 +322,7 @@ public abstract class HopperBlockEntityMixin implements VoidWarehouseHopperFilte
             return;
         }
         // 正上方是不是仓库终端？（终端压在漏斗上 → 反过来，从仓库往漏斗里出料）
-        if (VoidWarehouseExtractor.isExtractor(serverLevel, pos, state)) {
+        if (role == VoidWarehouseHopper.ROLE_EXTRACTOR) {
             VoidWarehouseExtractor.pull(serverLevel, hopper);
         }
     }
@@ -310,12 +368,15 @@ public abstract class HopperBlockEntityMixin implements VoidWarehouseHopperFilte
         if (!VoidWarehouseSettings.voidWarehouse) {
             return;
         }
-        if (!(level instanceof ServerLevel serverLevel)) {
+        if (!(level instanceof ServerLevel)) {
             return;
         }
+        // 角色是 HEAD 算好存下来的，这里<b>只读</b>（Issue #5：以前这里把两个判定整个重算一遍）。
+        // 时间戳对不上 = 这一 tick 的 HEAD 没跑（规则关 / 红石锁存）→ 按「不是我们的漏斗」处理，
+        // 绝不拿上一 tick 的结果去清冷却。
+        int role = ((VoidWarehouseHopperFilter) hopper).roleAt(level.getGameTime());
         // 入库或出料，两者都是「本模组接管的漏斗」，一律清冷却；其余漏斗（普通漏斗）原样不动
-        if (!VoidWarehouseHopper.isIntake(serverLevel, pos, state)
-                && !VoidWarehouseExtractor.isExtractor(serverLevel, pos, state)) {
+        if (role != VoidWarehouseHopper.ROLE_INTAKE && role != VoidWarehouseHopper.ROLE_EXTRACTOR) {
             return;
         }
         ((VoidWarehouseHopperFilter) hopper).resetCooldown();
@@ -366,7 +427,15 @@ public abstract class HopperBlockEntityMixin implements VoidWarehouseHopperFilte
         if (!(level instanceof ServerLevel serverLevel)) {
             return;
         }
-        if (!VoidWarehouseExtractor.isExtractor(serverLevel, pos, level.getBlockState(pos))) {
+        // 同样先读本 tick 的缓存；读不到（HEAD 没跑过 —— 例如 entityInside 触发的那条
+        // tryMoveItems 路径，实体 tick 排在方块实体 tick 之前）才现算一次。
+        // 现算<b>必须</b>问世界要状态，不能拿方块实体缓存的 BlockState：那条路径本来就少见，
+        // 而「拿了一份可能过期的状态去判红石 / 朝向」比多一次查询糟糕得多。
+        int role = ((VoidWarehouseHopperFilter) hopper).roleAt(level.getGameTime());
+        if (role == VoidWarehouseHopper.ROLE_UNKNOWN) {
+            role = VoidWarehouseHopper.roleOf(serverLevel, pos, level.getBlockState(pos), hopper.isEmpty());
+        }
+        if (role != VoidWarehouseHopper.ROLE_EXTRACTOR) {
             return;
         }
         cir.setReturnValue(VoidWarehouseExtractor.eject(serverLevel, pos, hopper));

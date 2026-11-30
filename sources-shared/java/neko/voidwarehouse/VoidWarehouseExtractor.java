@@ -6,7 +6,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.WorldlyContainer;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.HopperBlock;
 import net.minecraft.world.level.block.entity.HopperBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -120,20 +119,17 @@ public final class VoidWarehouseExtractor {
      * <p>第 3 条是优先级规则：一条漏斗同时「上方是工作台」且「口朝另一个工作台」时，
      * <b>入库优先</b>。这样本轮之前就搭好的机器行为一个字都不变，
      * 不会因为新功能突然开始往反方向倒料。</p>
+     *
+     * <p><b>实现上只委托给 {@link VoidWarehouseHopper#roleOf}，不再自己问世界</b>（Issue #5）：
+     * 以前这里先问「正上方」、再问「口朝向」，而调用方 {@code pushItemsTick} 的 HEAD 已经
+     * 先问过「口朝向」了 —— 同一次 tick 里同一个坐标被问了两遍。现在整条 tick 只算一次角色，
+     * 这里、tick 缓存、{@code ejectItems} 三处共用同一个结果。</p>
      */
     public static boolean isExtractor(ServerLevel level, BlockPos pos, BlockState state) {
-        if (!VoidWarehouseSettings.voidWarehouse) {
-            return false;
-        }
-        if (!state.is(Blocks.HOPPER)) {
-            // 理论上不会发生（只从漏斗自己的 tick / 出料里调用），防御性判断
-            return false;
-        }
-        if (!VoidWarehouseTerminals.isWorkbench(level, pos.above())) {
-            return false;
-        }
-        Direction facing = state.getValue(HopperBlock.FACING);
-        return !VoidWarehouseTerminals.isWorkbench(level, pos.relative(facing));
+        // 判定只有一份：{@link VoidWarehouseHopper#roleOf}。
+        // 这样「tick 钩子缓存下来的角色」与「这里单点问一次」不可能给出两种答案 ——
+        // 早先两边各写一遍，加一条条件时漏改一边就会静默出现「入库按新规则、出料按旧规则」。
+        return VoidWarehouseHopper.roleOf(level, pos, state, false) == VoidWarehouseHopper.ROLE_EXTRACTOR;
     }
 
     /**

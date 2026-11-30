@@ -71,4 +71,23 @@ public interface VoidWarehouseHopperFilter {
      * {@code pushItemsTick} 的 TAIL 才真的解掉节流。</p>
      */
     void resetCooldown();
+
+    /**
+     * <b>本 tick</b>算出来的角色（{@link VoidWarehouseHopper#ROLE_INTAKE} /
+     * {@link VoidWarehouseHopper#ROLE_EXTRACTOR} / {@link VoidWarehouseHopper#ROLE_NONE}）。
+     *
+     * <p>{@code gameTime} 与缓存那一 tick 对不上时返回 {@link VoidWarehouseHopper#ROLE_UNKNOWN} ——
+     * <b>「不知道」绝不能退化成「不是」</b>：TAIL 拿它决定要不要清冷却，
+     * 真把「HEAD 没跑过」当成「普通漏斗」，入库 / 出料的无限速率就悄悄失效了。</p>
+     */
+    int roleAt(long gameTime);
+
+    /**
+     * 记下本 tick 的角色（只由 {@code pushItemsTick} 的 HEAD 调用）。
+     *
+     * <p>自检<b>不数这个</b>：真正的回归是「有人在 TAIL 里又调一次判定」，那条路径压根不经过这里。
+     * 数判定入口的是 {@code VoidWarehouseHopper#probeRoleQueries}。</p>
+     */
+    void setRole(int role, long gameTime);
+
 }

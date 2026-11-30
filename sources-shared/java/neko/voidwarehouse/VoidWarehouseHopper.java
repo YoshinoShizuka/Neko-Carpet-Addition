@@ -12,7 +12,9 @@ import net.minecraft.world.level.block.HopperBlock;
 import net.minecraft.world.level.block.entity.HopperBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 漏斗 → 虚空仓库 的搬运。
@@ -99,6 +101,121 @@ public final class VoidWarehouseHopper {
     private VoidWarehouseHopper() {
     }
 
+    // ------------------------------------------------------------ 每 tick 的角色判定
+
+    /** {@link #roleOf} 的返回值：这条漏斗跟虚空仓库没关系（绝大多数漏斗是这一类） */
+    public static final int ROLE_NONE = 0;
+
+    /** {@link #roleOf} 的返回值：<b>入库</b>漏斗 —— 口朝向工作台 */
+    public static final int ROLE_INTAKE = 1;
+
+    /** {@link #roleOf} 的返回值：<b>出料</b>漏斗 —— 正上方是工作台、口朝着别的方向 */
+    public static final int ROLE_EXTRACTOR = 2;
+
+    /** {@link #roleOf} 的返回值：<b>本 tick 还没算过</b>（缓存不属于当前 tick，或压根没算） */
+    public static final int ROLE_UNKNOWN = -1;
+
+    /**
+     * 自检探针开关：正式运行恒 {@code false}，只有服务端自检会打开它。
+     *
+     * <p>关着时每个查询点只多一次 {@code boolean} 读，可以忽略；
+     * 打开后才开始累计 {@link #probeLookups}。</p>
+     */
+    public static boolean probeOn;
+
+    /**
+     * 自检探针：本模组一共向世界问过多少次「这个坐标上是工作台吗」。
+     *
+     * <p>一次询问 = 一次 {@code Level#getBlockState}（Issue #5 里 spark 采样到的最贵那一项），
+     * 所以这个数就是「漏斗判定每 tick 花了几次方块状态查询」的工单。</p>
+     */
+    public static long probeLookups;
+
+    /**
+     * 自检探针：<b>每个坐标上「你是什么角色」这个问题被问了几次</b>。
+     *
+     * <p>为什么不能只数「算了几次」：真正的回归长成这样 —— 有人在 {@code pushItemsTick} 的 TAIL
+     * 里又调一次 {@link #isIntake} / {@link VoidWarehouseExtractor#isExtractor}，
+     * 功能断言全绿、spark 上开销翻倍。数「走了几次 {@code setRole}」抓不到它
+     * （那条路径压根不经过 {@code setRole}），必须数判定<b>入口</b>被进过几次。</p>
+     */
+    public static final Map<BlockPos, Integer> probeRoleQueries = new HashMap<>();
+
+    /** 自检探针：清零（断言前先调一次） */
+    public static void resetProbe() {
+        probeLookups = 0;
+        probeRoleQueries.clear();
+    }
+
+    /** 探针：记一次「这个坐标被问了角色」。探针关着时只有一次 {@code boolean} 读 */
+    private static void noteRoleQuery(BlockPos pos) {
+        if (probeOn) {
+            probeRoleQueries.merge(pos.immutable(), 1, Integer::sum);
+        }
+    }
+
+    /**
+     * 问一次世界：这个坐标上是工作台吗？<b>本模组所有「这里是仓库入口吗」的问题都从这里走</b>。
+     *
+     * <p>单独包一层是为了让 {@link #probeLookups} 能数出来 —— 否则「每 tick 花几次查询」
+     * 这种判据只能靠读代码，回归里咬不住（这正是 Issue #5 修完以后最容易复发的地方：
+     * 谁在 TAIL 里顺手再加一次判定，功能全绿、开销翻倍）。</p>
+     */
+    static boolean queryWorkbench(ServerLevel level, BlockPos pos) {
+        if (probeOn) {
+            probeLookups++;
+        }
+        return VoidWarehouseTerminals.isWorkbench(level, pos);
+    }
+
+    /**
+     * <b>一次判定，回答「这条漏斗此刻扮演什么角色」</b> —— Issue #5 的性能修复核心。
+     *
+     * <p>以前 {@code HopperBlockEntityMixin} 在 {@code pushItemsTick} 的 HEAD 与 TAIL 各调一遍
+     * {@link #isIntake} 与 {@link VoidWarehouseExtractor#isExtractor}，而后者内部还要再问两次世界，
+     * 于是同一条漏斗一 tick 要做 <b>4~6 次</b> {@code getBlockState}。
+     * 现在整条 tick 只在本方法里算<b>一次</b>，HEAD 把结果存进漏斗自己的缓存
+     * （{@code VoidWarehouseHopperFilter#setRole}），TAIL 与 {@code ejectItems} 直接读缓存。</p>
+     *
+     * <p>查询次数（{@link #queryWorkbench} 的调用数）：</p>
+     * <ul>
+     *   <li><b>入库</b>：<b>1 次</b> —— 口朝向那个方块是工作台，答案已经拿到了，「正上方」不用问；</li>
+     *   <li><b>空漏斗</b>（5 格全空）：<b>1 次</b> —— 见下面的空漏斗短路；</li>
+     *   <li><b>出料</b> / 普通有货漏斗：<b>2 次</b>（口朝向 + 正上方）；</li>
+     *   <li>规则关着 / 不是漏斗方块：<b>0 次</b>。</li>
+     * </ul>
+     *
+     * <p><b>空漏斗短路为什么安全</b>：出料是「按漏斗 5 格里的<b>分类物</b>从仓库补料」，
+     * 5 格全空 = 一件分类物都没有 = {@link VoidWarehouseExtractor#pull} 逐个 {@code continue} 到底、
+     * 什么都不做（它<b>不会</b>替玩家挑品类）。所以「空漏斗 + 正上方是工作台」本来就是个
+     * 可观察行为为零的空操作，不问「正上方」不会改变任何结果 ——
+     * 而产线上大量漏斗恰恰就是空着在等，省下的是最大的一类。</p>
+     *
+     * <p>反过来<b>空漏斗不能连带跳过入库判定</b>：入库端除了把漏斗里的货搬走，还要
+     * {@code suckInItems} 从上方容器 / 路过的掉落物进货，「空」只是此刻的状态。</p>
+     *
+     * @param hopperEmpty 这条漏斗此刻是不是 5 格全空（{@code Container#isEmpty()}）
+     */
+    public static int roleOf(ServerLevel level, BlockPos pos, BlockState state, boolean hopperEmpty) {
+        noteRoleQuery(pos);
+        if (!VoidWarehouseSettings.voidWarehouse) {
+            return ROLE_NONE;
+        }
+        if (!state.is(Blocks.HOPPER)) {
+            // 理论上不会发生（只从漏斗自己的 tick / 出料里调用），防御性判断
+            return ROLE_NONE;
+        }
+        Direction facing = state.getValue(HopperBlock.FACING);
+        if (queryWorkbench(level, pos.relative(facing))) {
+            // 两个方向同时成立时<b>以入库为准</b> —— 判定顺序就是优先级，别把下面两段对调
+            return ROLE_INTAKE;
+        }
+        if (hopperEmpty) {
+            return ROLE_NONE;
+        }
+        return queryWorkbench(level, pos.above()) ? ROLE_EXTRACTOR : ROLE_NONE;
+    }
+
     /**
      * 这个漏斗现在是不是一条「入库漏斗」：规则开着，而且口朝向的那个方块是工作台
      * （{@link VoidWarehouseTerminals#isWorkbench}，不要求登记为终端）。
@@ -108,6 +225,7 @@ public final class VoidWarehouseHopper {
      * 避免「tick 时算一次、过滤时又算一次」算出两种答案。</p>
      */
     public static boolean isIntake(ServerLevel level, BlockPos pos, BlockState state) {
+        noteRoleQuery(pos);
         if (!VoidWarehouseSettings.voidWarehouse) {
             return false;
         }
@@ -116,7 +234,7 @@ public final class VoidWarehouseHopper {
             return false;
         }
         Direction facing = state.getValue(HopperBlock.FACING);
-        return VoidWarehouseTerminals.isWorkbench(level, pos.relative(facing));
+        return queryWorkbench(level, pos.relative(facing));
     }
 
     /**

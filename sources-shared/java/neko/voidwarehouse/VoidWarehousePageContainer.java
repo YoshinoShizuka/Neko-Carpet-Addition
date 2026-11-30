@@ -8,6 +8,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
 
+import java.math.BigInteger;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,15 +41,21 @@ import java.util.Set;
  *
  * <p>所以这一页现在是<b>钉住</b>的：{@link #pin} 记住「这一格是谁」（真实格记
  * {@link Entry} 本身，合成页记 itemId），顺序在这几类时机重建 —— 打开界面、翻页、
- * 切排序 / 搜索之后、<b>条目增删</b>（存进新种类 / 把一种取空）、
- * 以及「只改数量」时<b>停手满 {@link #IDLE_TICKS} tick</b>。</p>
+ * 切排序 / 搜索之后、<b>条目增删</b>（存进新种类 / 把一种取空）、<b>存入使总数变大</b>、
+ * 以及<b>数量变少</b>时<b>停手满 {@link #IDLE_TICKS} tick</b>。</p>
  *
  * <h2>🔴 取空一种物品<b>不留空洞</b>（2026-11-30 用户要求）</h2>
  * <p>那一条已经从仓库里消失了，后面的东西必须<b>立刻</b>按排列顺序顶上来 ——
  * 不能让那一格变成屏障占位。以前这里留「空洞」等 2 秒再归位，实机上看到的就是
  * 「取完之后物品中间夹着几个红色禁止符号」，玩家以为仓库坏了（D8 下午的直接后续）。
- * 现在只把「数量变了但条目还在」留给 {@link #IDLE_TICKS}（那才是「连点不点错」要保护的东西）；
+ * 现在只把「数量<b>变少</b>了但条目还在」留给 {@link #IDLE_TICKS}（那才是「连点不点错」要保护的东西）；
  * 条目增删一律当场重排。</p>
+ *
+ * <h2>🔴 存入也要<b>当场</b>排（2026-11-30 晚用户要求）</h2>
+ * <p>开着数量排序存进一批货，它很可能一跃成为第一名。以前这条路径同样压着
+ * {@link #IDLE_TICKS}，实机上看到的就是「存进去了，但它还站在原来的位置，2 秒后才挪上去」。
+ * 现在库存总数一变<b>大</b>就当场重排（见 {@link #pinTotal}）——
+ * 存入的点击落在玩家自己的背包格上，仓库格不会在手指底下换人，所以这一条不需要连点保护。</p>
  *
  * <p>数量本身照常实时刷新（格子上写的数字会变），只有<b>名次</b>冻结。</p>
  *
@@ -71,9 +78,9 @@ final class VoidWarehousePageContainer implements Container {
      * 2 秒的空隙足够把「连点」和「停下来看看」分开。太短会重新引入抖动，
      * 太长则连点取货的手感会变「拖」，玩家分不清是卡了还是钉住。</p>
      *
-     * <p>🔴 它<b>只管「只改数量」这一类变化</b>（开着数量排序时，取走几个就会换名次）。
-     * 「条目增删」（存进新种类 / 把一种取空）<b>不等它</b> —— 那种变化本来就必须整页重排，
-     * 留空洞只会让玩家看到一片屏障占位、以为仓库坏了（见类注释）。</p>
+     * <p>🔴 它<b>只管「数量变少」这一类变化</b>（开着数量排序时，取走几个就会往下掉名次）。
+     * 「条目增删」（存进新种类 / 把一种取空）与「存入让总数变大」<b>都不等它</b> ——
+     * 那些变化本来就必须整页重排，压着旧顺序只会让玩家看到「存进去 / 取走了却没刷新」（见类注释）。</p>
      */
     static final int IDLE_TICKS = 40;
 
@@ -200,6 +207,20 @@ final class VoidWarehousePageContainer implements Container {
      * 顺序钉住不动也能看到新数字。所以「立刻看见新种类 / 取空立刻归位」和「连点不重排」可以同时成立。</p>
      */
     private int pinEntryCount = -1;
+
+    /**
+     * 钉住那一刻的**库存总数**（所有条目数量之和）。
+     *
+     * <p>总数<b>变大</b>只可能是「存进去了东西」（Shift 点背包格 / 数字键 / 漏斗与出料端）。
+     * 这时必须立刻重建 pin：数量排序下，刚存进去的那一种很可能一跃成为第一名，
+     * 玩家要看到它<i>当场</i>排到前面，而不是先在原地待 {@link #IDLE_TICKS}（2 秒）——
+     * 那样看到的就是「存进去了，但它还站在原来的位置」，与 D8 的「存进去看不见」
+     * 是同一类毛病的两个变种（2026-11-30 晚实机反馈，D12）。</p>
+     *
+     * <p>总数<b>变少</b>（取走 / 合成扣料）仍走 {@link #IDLE_TICKS}：那才是「连点不点错」
+     * 要保护的东西 —— 数量减少会让那件物品往下掉名次，重排太快会让第二击落到别的物品上。</p>
+     */
+    private BigInteger pinTotal;
 
     /** 本菜单最后一次「玩家自己动手」的 tick（点击 / 取满 / 翻页），空闲重排的基准 */
     private long touchTick;
@@ -437,10 +458,11 @@ final class VoidWarehousePageContainer implements Container {
     /**
      * 保证本页的 45 个位置是钉住的，必要时重建。
      *
-     * <p>重建的判据有三条：① 玩家自己换了视角（翻页 / 排序 / 搜索 / 界面）；
+     * <p>重建的判据有四条：① 玩家自己换了视角（翻页 / 排序 / 搜索 / 界面）；
      * ② <b>条目增删</b>（种类数变了：存进新种类 / 把一种取空）—— 立刻重建，不等玩家；
-     * ③ 其它底层序变化（只剩「数量变了」这一类）<b>且</b> 玩家已经停手超过 {@link #IDLE_TICKS}。
-     * 第三条就是「连点不重排、停下来才跟数量序」的全部实现。</p>
+     * ③ <b>总数变大</b>（存进去了东西）—— 立刻重建，不等玩家；
+     * ④ 其它底层序变化（只剩「数量变少」这一类）<b>且</b> 玩家已经停手超过 {@link #IDLE_TICKS}。
+     * 后两条就是「连点不重排、停下来才跟数量序」的全部实现。</p>
      */
     private void ensurePin() {
         boolean craft = this.craftScreen();
@@ -455,14 +477,20 @@ final class VoidWarehousePageContainer implements Container {
                 || this.pinFilter != this.searchFilter;
 
         if (!rebuild && base != this.pinBase) {
-            // 底层动过，分两类：
+            // 底层动过，分三类：
             //   ① 条目增删（种类数变了）—— 立刻重排。存进新种类要当场看见（D8），
-            //      把一种取空也要当场把后面的东西顶上来（2026-11-30 用户要求），
-            //      绝不能留一个屏障空洞在那儿让人以为坏了。
-            //   ② 只改数量（种类数不变）—— 等玩家停手，这才是「连点不重排」要保护的东西。
+            //      把一种取空也要当场把后面的东西顶上来（D11），绝不能留一个屏障空洞。
+            //   ② 总数变大（存进去了东西）—— 立刻重排。数量排序下刚存进去的那一种往往
+            //      一跃成为第一名，玩家要它当场排到前面，不许先在原地待 2 秒（D12）。
+            //      存入的点击落在玩家自己的背包格上，仓库格不会在手指底下换人，
+            //      所以这一条<b>不需要</b>「连点保护」。
+            //   ③ 只剩数量变少（取走 / 合成扣料）—— 等玩家停手，这才是「连点不重排」
+            //      要保护的东西：数量减少会让名次往下掉，重排太快会让第二击落到别的物品上。
             boolean entriesAddedOrRemoved = this.pinEntryCount >= 0
                     && this.data.entryCount() != this.pinEntryCount;
-            rebuild = entriesAddedOrRemoved
+            boolean deposited = this.pinTotal != null
+                    && this.data.totalAmount().compareTo(this.pinTotal) > 0;
+            rebuild = entriesAddedOrRemoved || deposited
                     || VoidWarehouseData.nowTick() - this.touchTick >= IDLE_TICKS;
         }
         if (!rebuild) {
@@ -487,6 +515,7 @@ final class VoidWarehousePageContainer implements Container {
         this.pinCraft = craft;
         this.pinFilter = this.searchFilter;
         this.pinEntryCount = this.data.entryCount();
+        this.pinTotal = this.data.totalAmount();
         this.pinValid = true;
     }
 

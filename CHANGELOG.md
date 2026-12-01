@@ -27,6 +27,15 @@
 - 🔴 **`R1`/`R2` 从七条扩到九条**：以前只断言 7 个字段，`voidWarehouseBlockDrops` 与 `voidWarehouseDirectPlace` 漏在外面，「默认全关」其实只覆盖了七分之五(The registry assertions now cover all nine rules, including the two that used to be missing.)
 - 变异验证（26.3）：把 `hoppersEnabled()` 里的 `voidWarehouseHoppers` 项删掉 → 精准红 **7 条**（`D14a/b/c/d/h/i/k`，其中 D14i 报「漏斗剩 1 个、下游箱子 63 个」，正是「关着时整格搬还在跑」）；把 `blockMachineInsert` 或 `ejectItems` 的闸门单独退回裸 `voidWarehouse` → **全绿**，因为这两处是**冗余的快速路径**（真正决定行为的是 HEAD 写下的角色缓存），删掉不改变行为、只会多付一次查询 —— 这一条也写进了注释，免得后人误以为改它有效(Mutating the single switch flips exactly the seven new expectations; mutating either redundant fast-path gate changes nothing, because the real decision is the per-tick role cache — documented so nobody trusts the wrong knob.)
 
+#### 开关开销实测（2026-12-01，spark 方法级归因）
+
+> 8,800 条环流满线漏斗（原版漏斗本体 223 ns/条）上跑 `spark profiler --interval 1`，看本模组自己的帧：
+
+- **规则关 = 0**：400 tick × 8,800 条，`neko.*` **零命中** —— HEAD 第一行 `hoppersEnabled()` 直接返回，连 `getBlockState` 都没走到，漏斗只剩原版自己的开销(With the rule off there is not a single attributed sample: the very first line of the tick handler returns before touching the world.)
+- **规则开 = 8~11 ns/条**：两轮 `pushItemsTick` 2.05 / 1.95 ms，其中本模组 0.070 / 0.095 ms/tick，归因链 `roleOf → queryWorkbench → isWorkbench`（一次方块状态查表），没有 `isEmpty`。折算每万条 **+0.08~0.11 ms/tick**，只占原版漏斗自身的 **3.5%~5%**；按 6,000 条规模约 +0.05~0.07 ms/tick，50 ms 预算下 0.1% 量级(While on, the per-hop cost is the single role lookup: 8-11 ns per hopper, i.e. 3.5-5% of what a vanilla hopper costs on its own.)
+- 🔴 **两个测量坑写在这，免得下轮重踩**：① `/tick query` 只有 0.1 ms 分辨率，三轮交错中位 3.5 / 3.4 / 3.5 ms，真实差 0.07 ms 完全被淹没 —— 必须走 spark；② **静止的空漏斗阵列量不出东西**：无玩家 + forceload 的区块里方块实体不一定挂上 ticker，196,608 条空漏斗三种配置都是 2.1 ms、`neko.*` 零命中，换成环流产线才测到真值(`/tick query` cannot resolve a 0.07 ms delta, and a field of idle hoppers never enters `pushItemsTick` at all — a moving production line is the only usable load.)
+- 报告：`carpet-Neko-Addition-漏斗开关性能实测-2026-12-01.md`（留在本地，按仓库规则 `dist/` `docs/` 一类材料不入远端）(Full report kept locally, per the repo rule that `docs/`-style material never goes upstream.)
+
 **本版产物（2026-12-01 1.0.19 首次发布：新增 `voidWarehouseHoppers`）**
 
 | 版本 | 文件 | 大小 | md5 |

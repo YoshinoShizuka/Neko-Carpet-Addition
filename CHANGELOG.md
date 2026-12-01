@@ -3,6 +3,47 @@
 > **版本号代表一次对外发布**：新增规则、或一组成体系的新特性（例如 1.0.18 的两条客户端协作通道）才升号；修 bug、改算法、补自检、改文档一律**原地覆盖当前版本**。
 > 所以同一个版本号下的 jar 可能比首次发布更新，靠文件名旁的 md5 区分。
 
+## Carpet Neko Addition 1.0.19
+
+> 这一版**只多一条规则**，不动任何已有语义：把「入库漏斗 / 出料漏斗」的启用判定从散在各处的 `voidWarehouse` 直读，收敛成一条**独立开关** `voidWarehouseHoppers`（默认 `false`）。开着时两个方向与 1.0.18 **逐字节相同**；关着时两个方向都不再生效、漏斗回到原版节奏，而**仓库界面、兑换、配方、挖方块掉落入仓全都不受影响**。存档格式、配置键、其余八条规则一字未改。
+> **One new rule, nothing else changes** — the enable-check for the intake and extractor hoppers now lives behind a single switch of its own (`voidWarehouseHoppers`, default `false`), so a server owner can stop the hoppers while keeping the warehouse itself fully usable. While on, both directions behave byte-for-byte as in 1.0.18; while off, neither runs and the hoppers fall back to vanilla speed. The save format, the config keys and the other eight rules are untouched.
+
+### ✨ Added & Improved / 新增与优化
+
+#### 新规则 `voidWarehouseHoppers`：入库 / 出料的总开关（2026-12-01）
+
+以前两个方向的启用判定是**散着读** `voidWarehouse` 的：漏斗 tick 的 HEAD、TAIL 的冷却清零、`ejectItems` 的接管、`roleOf` 的角色判定、分类物白名单的闸门，五处各读一次。于是「想让漏斗停下来、但仓库界面照常能用」这件事**根本没有开关** —— 只能把主开关关掉，界面、兑换、配方跟着一起没了(The hopper enable-check used to be spread across five call sites, all reading `voidWarehouse` directly, so there was no way to stop the hoppers while keeping the warehouse usable.)
+
+- **一条规则 = 一个判定点**：新增 `VoidWarehouseHopper#hoppersEnabled()`，内容就是 `voidWarehouse && voidWarehouseHoppers`，五处直读全部改成调它。改这一处就同时控制两个方向，这是这条规则唯一的存在理由(A single `hoppersEnabled()` helper now backs every gate; flipping that one flag switches both directions at once.)
+- **开启时行为零变化**：判定条件一个都没改 —— 漏斗口朝向工作台 = 入库、正上方是工作台 = 出料（两者都成立时**入库优先**，这是 1.0.18 就有的优先级）、红石锁存整条停摆、分类物余量、一 tick 搬空的冷却清零，全部照旧(While on, every condition is unchanged, including the intake-wins tie-break, redstone latching, classifier keep-amounts and one-tick draining.)
+- **关闭时零成本**：`roleOf` 最前面就返回 `ROLE_NONE`，`getBlockState` 一次都不做，冷却清零与出料接管一并让开(While off, the role check returns before touching the world at all.)
+- 🔴 **「关掉」不等于「漏斗变砖」**：关掉的是我们这一层自动化（一 tick 搬空 + 从仓库自动补料）。口前真有下游容器时，**原版自己的** 8 gt 节流照旧生效，也就是 1 个 / 8 gt（2.5 个/秒）；漏斗里原来的分类物原样留着，不会被搬走(Off means *our* automation is off — vanilla's own 8 gt throttle still moves one item per cycle when a container is in front, and the classifier already sitting in the hopper is left alone.)
+- 🔴 **迁移提示**：这条默认 `false`。以前只开 `voidWarehouse` 的存档升级后**漏斗会停**（界面照常），需要把 `voidWarehouseHoppers` 一并打开 —— 中英两版规则描述里都写了这句(Default off, so an existing world that only enabled `voidWarehouse` must also enable this one; both language files say so.)
+- 自检 `D14a~D14k` **11 条 × 5 版本 = 55 条**（295 → **306** 条/版，全量 **24,769 条断言 / 49 组合 / 0 失败**）：关着时 `roleOf` 判 `NONE` 且 0 次世界查询（入库 / 出料 / `isIntake` 各一条）、分类物白名单跟着关、依赖主开关、两个都开着时入库判定照旧（`ROLE_INTAKE` / 1 次查询）、开着时白名单恢复拦截；跨 tick 三条 —— 关着的一 tick 里入库不发生、出料只剩原版节奏（下游箱子只多 1 个，**不是整格 63 个**）、打开后一 tick 内入库搬空且出料走完「补满 → 整格搬 → 只剩余量 1 个」、仓库 64 → 7(Eleven assertions per version cover the off state, the dependency on the main rule, and one-tick behaviour in both directions; the full ten-suite, five-version regression is green at 24,769 assertions.)
+
+#### 自检侧两处修补（顺手，同一轮踩到）
+
+- 🔴 **D13 组摆的三条漏斗必须当场拆掉**，不能留到 `cleanup`：它们已经进了区块的「要 tick 的方块实体」列表，会**一直**跑下去。D14k 首跑只看到出料漏斗被补到 16 个（预期 64），根因就是 D13 那条出料漏斗同样摆着一格 8 个白云岩 —— 同一 tick 里它先 `pull` 走 56 个，D14 那条只剩 8 可抽（日志 `gt=48240` 同一 tick 两条 `DIAG-PULL`：`pos=430,100,430` 与 `pos=421,100,421`）。这类「上一组抢下一组的货」只会表现为数字对不上，不会报错(The three hoppers placed by the cost test were left in the world until the final cleanup, so their block entities kept ticking and stole the next group's stock — two `pull` calls in the same tick, one from each hopper. The cost group now tears its hoppers down as soon as its assertions are done.)
+- 🔴 **`R1`/`R2` 从七条扩到九条**：以前只断言 7 个字段，`voidWarehouseBlockDrops` 与 `voidWarehouseDirectPlace` 漏在外面，「默认全关」其实只覆盖了七分之五(The registry assertions now cover all nine rules, including the two that used to be missing.)
+- 变异验证（26.3）：把 `hoppersEnabled()` 里的 `voidWarehouseHoppers` 项删掉 → 精准红 **7 条**（`D14a/b/c/d/h/i/k`，其中 D14i 报「漏斗剩 1 个、下游箱子 63 个」，正是「关着时整格搬还在跑」）；把 `blockMachineInsert` 或 `ejectItems` 的闸门单独退回裸 `voidWarehouse` → **全绿**，因为这两处是**冗余的快速路径**（真正决定行为的是 HEAD 写下的角色缓存），删掉不改变行为、只会多付一次查询 —— 这一条也写进了注释，免得后人误以为改它有效(Mutating the single switch flips exactly the seven new expectations; mutating either redundant fast-path gate changes nothing, because the real decision is the per-tick role cache — documented so nobody trusts the wrong knob.)
+
+**本版产物（2026-12-01 1.0.19 首次发布：新增 `voidWarehouseHoppers`）**
+
+| 版本 | 文件 | 大小 | md5 |
+| --- | --- | --- | --- |
+| 26.3 | `carpet-Neko-Addition-mc26.3-1.0.19.jar` | 549,703 B | `8f1f4d274da7d0c76c0971d55c502746` |
+| 26.3 | `carpet-Neko-Addition-mc26.3-1.0.19-sources.jar` | 626,564 B | `7141427c083877f17df3f0e1070b613e` |
+| 26.2 | `carpet-Neko-Addition-mc26.2-1.0.19.jar` | 549,761 B | `03c78698f501b27d87821c88367dd906` |
+| 26.2 | `carpet-Neko-Addition-mc26.2-1.0.19-sources.jar` | 626,616 B | `2e4daf5b2e78f4a056a5cfbffa7db676` |
+| 26.1.2 | `carpet-Neko-Addition-mc26.1.2-1.0.19.jar` | 553,029 B | `d0b0a088097b9b9e619a45a1cf4b6336` |
+| 26.1.2 | `carpet-Neko-Addition-mc26.1.2-1.0.19-sources.jar` | 627,631 B | `97a4fc7da05fca5521ebb30055b3382b` |
+| 26.1.1 | `carpet-Neko-Addition-mc26.1.1-1.0.19.jar` | 553,030 B | `c1d85704ae82c1bcf5ba8d518e2b9649` |
+| 26.1.1 | `carpet-Neko-Addition-mc26.1.1-1.0.19-sources.jar` | 627,631 B | `97a4fc7da05fca5521ebb30055b3382b` |
+| 1.21.11 | `carpet-Neko-Addition-mc1.21.11-1.0.19.jar` | 549,803 B | `35d02afdb7c6f7f3b0d510547a456220` |
+| 1.21.11 | `carpet-Neko-Addition-mc1.21.11-1.0.19-sources.jar` | 627,319 B | `edf18ae6caf79284f989d715251403e6` |
+
+> 五版本逐个 `TARGET_MC_VERSIONS=<ver> ./gradlew :<proj>:build` 构建（非 CI）。与 1.0.18 的关系是**升号**而不是原地覆盖：这一次真加了规则（`voidWarehouseHoppers`），符合「新增规则才升号」的口径。主 jar 549,703 / 549,761 / 553,029 / 553,030 / 549,803 B。🔴 **sources jar 只存在于本地 `dist/`，不随 Release 发布** —— GitHub Release 的 Assets <b>只放主 jar</b>（用户铁律）。(Built locally, one version at a time. The version number was bumped because a rule was actually added; only the main jars are ever attached to a Release.)
+
 ## Carpet Neko Addition 1.0.18
 
 > 这一版以**客户端协作**为主，不加规则、不加指令，另外修掉一条「合成页把原料侧也列成可兑换」的回归：给 [neko-voidwarehouse-search](https://github.com/YoshinoShizuka/neko-voidwarehouse-search)（0.5.9）开了「按键打开虚空仓库」的服务端 C2S 通道，并把原版 `THROW` 的仓库格分支接上以便快速丢弃。仓库数据、规则语义、存档格式与 1.0.17 完全一致。配套客户端 0.5.9；纯原版 / 旧客户端零感知。

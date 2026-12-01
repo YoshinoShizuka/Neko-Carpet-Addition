@@ -186,6 +186,28 @@ public final class VoidWarehouseHopper {
     }
 
     /**
+     * <b>漏斗自动化（入库 + 出料）是否启用</b> —— 本模组<b>唯一</b>的漏斗开关判定。
+     *
+     * <p>以前这条判断散在六处、而且各自硬编码读 {@code voidWarehouse}：
+     * {@link #roleOf}、{@link #isIntake}、{@code HopperBlockEntityMixin} 的 HEAD / TAIL /
+     * {@code ejectItems}、以及 {@link VoidWarehouseClassifier#blockMachineInsert}。
+     * 六处各写一遍的后果不是「重复」，而是<b>漏一处就漏一处</b> ——
+     * 「规则关了但冷却还在被清」「分类物闸门还开着」这类半开半关的状态，代码上完全看不出来。</p>
+     *
+     * <p>现在它们全部改调这里，语义只有一条：</p>
+     * <ul>
+     *   <li>{@code voidWarehouse} 关着 ⇒ 一律 false（仓库本身不存在，漏斗没有可对话的对象）；</li>
+     *   <li>{@code voidWarehouseHoppers} 关着 ⇒ 一律 false（服主只想用界面、不想让漏斗自动搬）。</li>
+     * </ul>
+     *
+     * <p><b>本方法必须是纯读、无副作用</b>：它在漏斗 tick 的 HEAD 里每 tick 每条漏斗各一次，
+     * 任何日志 / 缓存 / 世界查询都会把 Issue #5 省下来的那点开销又还回去。</p>
+     */
+    public static boolean hoppersEnabled() {
+        return VoidWarehouseSettings.voidWarehouse && VoidWarehouseSettings.voidWarehouseHoppers;
+    }
+
+    /**
      * <b>一次判定，回答「这条漏斗此刻扮演什么角色」</b> —— Issue #5 的性能修复核心。
      *
      * <p>以前 {@code HopperBlockEntityMixin} 在 {@code pushItemsTick} 的 HEAD 与 TAIL 各调一遍
@@ -228,7 +250,7 @@ public final class VoidWarehouseHopper {
      */
     public static int roleOf(ServerLevel level, BlockPos pos, BlockState state, Container hopper) {
         noteRoleQuery(pos);
-        if (!VoidWarehouseSettings.voidWarehouse) {
+        if (!hoppersEnabled()) {
             return ROLE_NONE;
         }
         if (!state.is(Blocks.HOPPER)) {
@@ -265,7 +287,7 @@ public final class VoidWarehouseHopper {
      */
     public static boolean isIntake(ServerLevel level, BlockPos pos, BlockState state) {
         noteRoleQuery(pos);
-        if (!VoidWarehouseSettings.voidWarehouse) {
+        if (!hoppersEnabled()) {
             return false;
         }
         if (!state.is(Blocks.HOPPER)) {

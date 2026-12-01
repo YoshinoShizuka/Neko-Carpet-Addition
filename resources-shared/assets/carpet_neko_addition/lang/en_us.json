@@ -4,6 +4,8 @@
   "carpet.rule.autoMending.desc": "Automatically repairs one damaged Mending item per second (fully). Spends XP banked in the experience bar first, and draws from experience levels when the bar runs short; only stops once the player is out of XP entirely",
   "carpet.rule.voidWarehouse.name": "Void Warehouse",
   "carpet.rule.voidWarehouse.desc": "A crafting table renamed via anvil becomes a server-wide shared warehouse",
+  "carpet.rule.voidWarehouseHoppers.name": "Void Warehouse Hoppers",
+  "carpet.rule.voidWarehouseHoppers.desc": "Master switch for the intake and extractor hoppers. While on, both keep their existing rules (hopper facing a workbench = intake, workbench above = extractor) together with redstone locking, classifier keep-amounts and one-tick draining. While off, neither works and hoppers fall back to vanilla behaviour without a single block lookup (the classifier already sitting in the hopper is left untouched). Requires Void Warehouse; since 1.0.19 it is a switch of its own, so worlds that only enabled Void Warehouse need to turn this on as well, otherwise the screen still opens but the hoppers drop back to vanilla speed",
   "carpet.rule.voidWarehouseRestock.name": "Void Warehouse Restock",
   "carpet.rule.voidWarehouseRestock.desc": "Lets a printer that ran out of blocks while building take a full stack straight from the Void Warehouse. Warning: while enabled, any player with a compatible printer can draw from the shared stock",
   "carpet.rule.voidWarehouseDirectPlace.name": "Void Warehouse Direct Placement",

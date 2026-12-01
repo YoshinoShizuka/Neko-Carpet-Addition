@@ -21,6 +21,46 @@ public class VoidWarehouseSettings {
     public static boolean voidWarehouse = false;
 
     /**
+     * <b>漏斗自动化总开关</b>：入库漏斗与出料漏斗的唯一启用判定。
+     *
+     * <p>以前这两个方向各自散着读 {@link #voidWarehouse}（漏斗 tick 的 HEAD / TAIL /
+     * {@code ejectItems}、角色判定、分类物闸门各读一次），于是「想让漏斗停下来、但仓库界面照常能用」
+     * 这件事根本没有开关 —— 只能把主开关关掉，界面也跟着一起没了。这条规则把这四个判定
+     * 收敛成<b>一个</b>入口：{@code VoidWarehouseHopper#hoppersEnabled()}。</p>
+     *
+     * <h2>开启时</h2>
+     * <p>两个方向<b>完全保持原有逻辑</b>，本规则只做闸门、不改变任何判定条件：</p>
+     * <ul>
+     *   <li><b>入库</b>：漏斗口朝向的那个方块是工作台（{@code VoidWarehouseTerminals#isWorkbench}）
+     *       ⇒ 按分类物规则把漏斗里的货搬进仓库、并从上方容器 / 路过掉落物进货；</li>
+     *   <li><b>出料</b>：正上方是工作台 ⇒ 按漏斗 5 格里的分类物从仓库补料、并把货推给下游容器；</li>
+     *   <li>两者都沿用的既有约束：红石锁存时整条漏斗停摆（与原版一致）、分类物余量、
+     *       以及「一 tick 搬空」的冷却清零。</li>
+     * </ul>
+     *
+     * <h2>关闭时</h2>
+     * <p>两个方向<b>都不生效</b>，而且必须做到「零成本」：角色判定连一次 {@code getBlockState}
+     * 都不做（{@code VoidWarehouseHopper#roleOf} 在最前面就返回 {@code ROLE_NONE}），
+     * 冷却清零与出料接管也一并让开 —— 漏斗<b>逐字节回到原版行为</b>，
+     * 我们的自动化既不吸货也不补料，原来卡在漏斗里的分类物原样留着。</p>
+     * <p>🔴 <b>但「原版行为」不等于「一动不动」</b>：口前面真有下游容器时，<b>原版自己的</b>
+     * 8 gt 节流照旧，也就是 1 个 / 8 gt（2.5 个/秒）。关掉的是「一 tick 搬空 + 从仓库自动补料」
+     * 这一层，不是让漏斗变成一块砖 —— 自检 D14i 的判据就是按这个口径写的（关着时下游只多 1 个，
+     * 而不是 0 个），写成「0 个」的话接管那条闸门漏了也照样绿。</p>
+     *
+     * <h2>与 {@link #voidWarehouse} 的关系</h2>
+     * <p><b>依赖主开关</b>：主开关关着时仓库本身不存在（连界面都打不开），这条规则一并视为关闭。
+     * 换句话说真正生效的条件是「{@code voidWarehouse} 且 {@code voidWarehouseHoppers}」，
+     * 这也是 {@code hoppersEnabled()} 的全部内容。</p>
+     *
+     * <p><b>默认关</b>：与其它规则一致，由服主显式授权。
+     * ⚠️ <b>1.0.19 之前的存档要注意</b>：以前只要开着 {@code voidWarehouse} 漏斗就会工作，
+     * 现在需要把这条也打开 —— 否则仓库界面照常，但漏斗「不动了」。</p>
+     */
+    @Rule(categories = {NEKO, SURVIVAL})
+    public static boolean voidWarehouseHoppers = false;
+
+    /**
      * 「9 合 1 兑换」：缺成品时用下级物品顶替。
      *
      * <p>打开后，从虚空仓库取一件物品时如果<b>成品本身没货</b>，可以拿它的 9 合 1 下级来换 ——

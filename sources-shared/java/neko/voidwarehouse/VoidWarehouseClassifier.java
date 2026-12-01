@@ -166,7 +166,8 @@ public final class VoidWarehouseClassifier {
      * @return {@code true} = 拦下（不进）。只在「入库漏斗 + 玩家声明过分类物 + 对上白名单规则」时才返回 true
      */
     public static boolean blockMachineInsert(Container container, int slot, ItemStack stack) {
-        if (!VoidWarehouseSettings.voidWarehouse) {
+        // 与漏斗侧共用同一个闸门（唯一开关）：voidWarehouse && voidWarehouseHoppers
+        if (!VoidWarehouseHopper.hoppersEnabled()) {
             return false;
         }
         // 只关心漏斗；别的容器一个字节都不动

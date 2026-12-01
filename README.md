@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | `autoMending` | `false` | 每秒把一件带经验修补的物品修满 |
 | `voidWarehouse` | `false` | 铁砧改名的工作台成为全服共享仓库，一种物品一格、数量无上限 |
+| `voidWarehouseHoppers` | `false` | 漏斗自动入仓 / 自动出料的总开关（依赖 `voidWarehouse`；关掉只停漏斗，界面照常用） |
 | `voidWarehouseRestock` | `false` | 允许 litematica-printer 缺料时从仓库领一组（依赖 `voidWarehouse`） |
 | `voidWarehouseDirectPlace` | `false` | 打印机缺料时从仓库预扣一件并直接放置（依赖 `voidWarehouse` + `voidWarehouseRestock`） |
 | `voidWarehouseExchange` | `false` | 成品缺货时用 N 合 1 配方的原料顶替（依赖 `voidWarehouse`） |
@@ -19,7 +20,7 @@
 
 ### 虚空仓库速览
 
-铁砧把**工作台**改名为 `虚空仓库`，手持右键开界面；潜行右键方块可摆成终端。一种物品一格、数量无上限，全服共享、跨维度、重启不丢。左键取 1 个、右键取一组；第 45 格切「合成页」，按已学过的配方扣原料现做。漏斗朝终端=入库、终端压漏斗=出料，双向自动化。
+铁砧把**工作台**改名为 `虚空仓库`，手持右键开界面；潜行右键方块可摆成终端。一种物品一格、数量无上限，全服共享、跨维度、重启不丢。左键取 1 个、右键取一组；第 45 格切「合成页」，按已学过的配方扣原料现做。漏斗朝终端=入库、终端压漏斗=出料，双向自动化（这一对由 `voidWarehouseHoppers` 单独控制，关掉只是停掉漏斗，界面、兑换、配方、掉落入仓都不受影响）。
 
 装 [neko-client](https://github.com/YoshinoShizuka/neko-client) 可叠加搜索框、快捷键开仓、`Ctrl+Alt` 填满背包。
 

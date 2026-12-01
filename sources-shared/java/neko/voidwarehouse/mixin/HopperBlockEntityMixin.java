@@ -4,7 +4,6 @@ import neko.voidwarehouse.VoidWarehouseClassifier;
 import neko.voidwarehouse.VoidWarehouseExtractor;
 import neko.voidwarehouse.VoidWarehouseHopper;
 import neko.voidwarehouse.VoidWarehouseHopperFilter;
-import neko.voidwarehouse.VoidWarehouseSettings;
 import neko.voidwarehouse.VoidWarehouseTerminals;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -293,7 +292,7 @@ public abstract class HopperBlockEntityMixin implements VoidWarehouseHopperFilte
     @Inject(method = "pushItemsTick", at = @At("HEAD"))
     private static void carpetAutomending$voidWarehouseUnlimited(Level level, BlockPos pos, BlockState state,
                                                                  HopperBlockEntity hopper, CallbackInfo ci) {
-        if (!VoidWarehouseSettings.voidWarehouse) {
+        if (!VoidWarehouseHopper.hoppersEnabled()) {
             return;
         }
         if (!(level instanceof ServerLevel serverLevel)) {
@@ -366,7 +365,7 @@ public abstract class HopperBlockEntityMixin implements VoidWarehouseHopperFilte
     @Inject(method = "pushItemsTick", at = @At("TAIL"))
     private static void carpetAutomending$unlimitedCooldown(Level level, BlockPos pos, BlockState state,
                                                             HopperBlockEntity hopper, CallbackInfo ci) {
-        if (!VoidWarehouseSettings.voidWarehouse) {
+        if (!VoidWarehouseHopper.hoppersEnabled()) {
             return;
         }
         if (!(level instanceof ServerLevel)) {
@@ -422,7 +421,7 @@ public abstract class HopperBlockEntityMixin implements VoidWarehouseHopperFilte
     )
     private static void carpetAutomending$keepClassifiers(Level level, BlockPos pos, HopperBlockEntity hopper,
                                                           CallbackInfoReturnable<Boolean> cir) {
-        if (!VoidWarehouseSettings.voidWarehouse) {
+        if (!VoidWarehouseHopper.hoppersEnabled()) {
             return;
         }
         if (!(level instanceof ServerLevel serverLevel)) {

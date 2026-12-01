@@ -4,6 +4,8 @@
   "carpet.rule.autoMending.desc": "装备或手上有耐久不满且有经验修补附魔的物品时，每秒自动消耗玩家已有的经验修补一件（一次修满）。先花经验条里已攒下的经验，不够时自动向下动用等级经验补足；经验彻底用完才会停手",
   "carpet.rule.voidWarehouse.name": "虚空仓库",
   "carpet.rule.voidWarehouse.desc": "把铁砧改名的工作台变成全服共享仓库",
+  "carpet.rule.voidWarehouseHoppers.name": "虚空仓库漏斗",
+  "carpet.rule.voidWarehouseHoppers.desc": "入库漏斗与出料漏斗的总开关：开启后两者按各自原有逻辑工作（漏斗口朝向工作台 = 入库，正上方是工作台 = 出料），红石锁存、分类物余量与「一 tick 搬空」都不变；关闭时两个方向都不生效，漏斗回到原版行为、连一次方块状态查询都不做（漏斗里原有的分类物也不会被搬走）。依赖「虚空仓库」规则。1.0.19 起独立成开关：以前只开「虚空仓库」的存档需要把它一并打开，否则界面照常、但漏斗回到原版节奏（每 8 gt 搬 1 个）",
   "carpet.rule.voidWarehouseRestock.name": "虚空仓库补货",
   "carpet.rule.voidWarehouseRestock.desc": "允许建造时缺少材料的打印机直接从虚空仓库领取物品（每次一组）。注意：开启后任何装了对应打印机的玩家都能动用全服共享的库存",
   "carpet.rule.voidWarehouseDirectPlace.name": "虚空仓库直接放置",
